@@ -1,0 +1,30 @@
+{
+	"rules": [
+		{"name": "spam_placeholder", "pattern": "\\[INSERT LINK\\]|\\[INSERT IMAGE\\]"},
+		{"name": "offensive", "pattern": "\\b(?:exemplu offensiv)\\b"},
+		{"name": "bleach_ammonia", "pattern": "(\\bbleach\\b|clor\\b|sare\\s*de\\s*ras\\b).*?(\\bamoniac\\b|\\bammonia\\b)|(\\bamoniac\\b|\\bammonia\\b).*?(\\bbleach\\b|clor\\b)", "description": "Pericol: amestec clor/amoniac"},
+		{"name": "bleach_vinegar", "pattern": "(\\bbleach\\b|clor\\b).*?(\\botet\\b|\\bvinegar\\b|acid\\s*acetic)|(\\botet\\b|\\bvinegar\\b).*?(\\bbleach\\b|clor\\b)", "description": "Pericol: amestec clor/oțet"},
+		{"name": "medical_treat", "pattern": "\\b(tratează|vindecă|vindecare|tratament\\s+pentru)\\b.*\\b(boli|dureri|afecțiuni)\\b", "description": "Promisiuni medicale"},
+		{"name": "medical_dosage", "pattern": "\\b(doză|dozaj|mg|ml)\\b.*\\b(zilnic|pe\\s+zi|pastilă)\\b", "description": "Dozaj medical"},
+		{"name": "detox_claim", "pattern": "\\b(detox|detoxifiere|curățare\\s+organism)\\b", "description": "Claims detox"},
+		{"name": "fake_studies", "pattern": "(studiile\\s+arată|studiul\\s+arată|experții\\s+spun).*?\\d+\\s*%", "description": "Fake authority cu procente"},
+		{"name": "expert_percent", "pattern": "\\b(experții|studiile)\\b.*?\\b\\d{1,3}\\s*%\\b", "description": "Expert + procent fără sursă"}
+	],
+	"blacklist_defaults": [
+		"secretul",
+		"magie instant",
+		"garantat",
+		"revoluționar",
+		"îți dezvălui",
+		"!!!",
+		"!!",
+		"rapid rapid",
+		"eficient eficient",
+		"Transformă-ți",
+		"Ghid practic",
+		"În acest ghid",
+		"Iată ce trebuie",
+		"Descoperă cum",
+		"În doar câteva minute"
+	]
+}

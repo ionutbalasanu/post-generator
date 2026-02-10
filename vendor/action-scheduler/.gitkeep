@@ -1,0 +1,2 @@
+# Placeholder. Add Action Scheduler library here (action-scheduler.php) for production.
+# Plugin works without it using wp_schedule_single_event fallback.

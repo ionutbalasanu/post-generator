@@ -1,0 +1,29 @@
+{
+  "patterns": [
+    { "id": "cur_01", "category_slug": "curatenie", "template": "{subtopic} in {time}: checklist simplu pentru {room}", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["timeframe", "checklist"] },
+    { "id": "cur_02", "category_slug": "curatenie", "template": "{room}: ce cureti prima data ca sa termini in {time}", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["order", "timeframe"] },
+    { "id": "cur_03", "category_slug": "curatenie", "template": "{subtopic}: 7 greseli care iti mananca timpul", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["mistakes"] },
+    { "id": "cur_04", "category_slug": "curatenie", "template": "Cum tii {surface} curata fara {constraint}", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["constraint", "question"] },
+    { "id": "cur_05", "category_slug": "curatenie", "template": "{subtopic}: plan pe 3 pasi pentru o casa ordonata", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["steps"] },
+    { "id": "cur_06", "category_slug": "curatenie", "template": "{room} fara haos: mini-rutina de {time}", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["benefit", "timeframe"] },
+    { "id": "cur_07", "category_slug": "curatenie", "template": "Ce functioneaza pentru {subtopic} cand ai doar {time}", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["constraint", "question"] },
+    { "id": "cur_08", "category_slug": "curatenie", "template": "{surface}: solutii practice pe care le aplici azi", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["benefit"] },
+    { "id": "cur_09", "category_slug": "curatenie", "template": "{subtopic}: ghid scurt pentru zile aglomerate", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["timeframe"] },
+    { "id": "cur_10", "category_slug": "curatenie", "template": "Checklist pentru {room}: ce faci zilnic, saptamanal si lunar", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["checklist"] },
+    { "id": "cur_11", "category_slug": "curatenie", "template": "{subtopic} fara stres: ordinea care reduce munca", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["benefit"] },
+    { "id": "cur_12", "category_slug": "curatenie", "template": "De ce nu rezista curatenia in {room} si ce schimbi rapid", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["mistakes", "question"] },
+    { "id": "cur_13", "category_slug": "curatenie", "template": "{subtopic}: metoda in 3 etape pentru rezultate vizibile", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["steps"] },
+    { "id": "cur_14", "category_slug": "curatenie", "template": "{room}: rutina minima care te ajuta sa mentii ordinea", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["routine"] },
+    { "id": "cur_15", "category_slug": "curatenie", "template": "{surface} curat mai mult timp: ce merita si ce eviti", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["mistakes", "benefit"] },
+    { "id": "cur_16", "category_slug": "curatenie", "template": "Ai {subtopic}? 5 ajustari simple cu impact mare", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["question", "benefit"] },
+    { "id": "cur_17", "category_slug": "curatenie", "template": "{subtopic}: varianta practica pentru familii ocupate", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["constraint"] },
+    { "id": "cur_18", "category_slug": "curatenie", "template": "Curatenie in {room} cand ai copii: ce simplifici", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["constraint"] },
+    { "id": "cur_19", "category_slug": "curatenie", "template": "{subtopic}: ordinea corecta care te scapa de refaceri", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["order"] },
+    { "id": "cur_20", "category_slug": "curatenie", "template": "Intrebari frecvente despre {subtopic} si raspunsuri scurte", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["faq"] },
+    { "id": "cur_21", "category_slug": "curatenie", "template": "{subtopic}: ce poti face in {time} fara echipamente speciale", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["timeframe", "constraint"] },
+    { "id": "cur_22", "category_slug": "curatenie", "template": "{room} curat in ritmul tau: plan realist pentru o saptamana", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["plan"] },
+    { "id": "cur_23", "category_slug": "curatenie", "template": "Ce sa nu faci la {subtopic}: greseli comune si alternative", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["mistakes"] },
+    { "id": "cur_24", "category_slug": "curatenie", "template": "{surface}: varianta rapida pentru dimineti aglomerate", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["timeframe"] },
+    { "id": "cur_25", "category_slug": "curatenie", "template": "{subtopic}: checklist de baza ca sa nu o iei de la capat", "banned_prefixes": ["Metoda rapida si eficienta", "Metode eficiente"], "tags": ["checklist", "benefit"] }
+  ]
+}

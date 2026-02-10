@@ -1,0 +1,211 @@
+{
+	"_doc": "Layout Profiles for Posts Generator. classic_article = narrative-first, one optional feature block. Other profiles may add more structure.",
+
+	"classic_article": {
+		"label": "Articol clasic (narațiune)",
+		"required_blocks": ["common_mistakes", "try_this", "checklist", "see_also"],
+		"optional_blocks": [{"key": "tldr", "weight": 50}],
+		"outline_rules": {
+			"min_sections": 5,
+			"max_sections": 9,
+			"intro_style": "context_short",
+			"main_style": "narrative_paragraphs",
+			"notes": "Narrative-first: normal paragraphs and occasional lists. One optional feature block only (checklist OR tools OR comparison OR FAQ)."
+		},
+		"style_hints": {
+			"person": "tu",
+			"tone": "calm, informativ",
+			"bullet_density": "low",
+			"sentence_max_words": 25
+		}
+	},
+
+	"HOW_TO": {
+		"label": "Ghid pas cu pas",
+		"required_blocks": ["tldr", "steps", "common_mistakes", "try_this", "checklist", "see_also"],
+		"optional_blocks": [
+			{"key": "materials", "weight": 60},
+			{"key": "faq", "weight": 40},
+			{"key": "pro_tips", "weight": 30},
+			{"key": "safety_callout", "weight": 20}
+		],
+		"outline_rules": {
+			"min_sections": 6,
+			"max_sections": 10,
+			"intro_style": "context_short",
+			"main_style": "numbered_steps",
+			"notes": "Start with a short context paragraph, then numbered steps, then alternatives."
+		},
+		"style_hints": {
+			"person": "tu",
+			"tone": "practic, direct",
+			"bullet_density": "medium",
+			"sentence_max_words": 22
+		}
+	},
+
+	"LISTICLE": {
+		"label": "Articol tip listă",
+		"required_blocks": ["tldr", "list_main", "common_mistakes", "try_this", "checklist", "see_also"],
+		"optional_blocks": [
+			{"key": "faq", "weight": 50},
+			{"key": "pro_tips", "weight": 40},
+			{"key": "comparison_table", "weight": 25},
+			{"key": "costs", "weight": 15}
+		],
+		"outline_rules": {
+			"min_sections": 6,
+			"max_sections": 10,
+			"intro_style": "hook_promise",
+			"main_style": "numbered_items_match_title",
+			"notes": "Title promises N items; main section MUST include an <ol> with at least N <li>."
+		},
+		"style_hints": {
+			"person": "tu",
+			"tone": "entuziast dar concret",
+			"bullet_density": "high",
+			"sentence_max_words": 20
+		}
+	},
+
+	"COMPARISON": {
+		"label": "Comparație / Versus",
+		"required_blocks": ["tldr", "comparison_table", "common_mistakes", "try_this", "checklist", "see_also"],
+		"optional_blocks": [
+			{"key": "faq", "weight": 45},
+			{"key": "costs", "weight": 50},
+			{"key": "pro_tips", "weight": 30},
+			{"key": "materials", "weight": 20}
+		],
+		"outline_rules": {
+			"min_sections": 6,
+			"max_sections": 9,
+			"intro_style": "dilemma",
+			"main_style": "side_by_side_then_verdict",
+			"notes": "Start with the dilemma, present options with a table, give a clear verdict."
+		},
+		"style_hints": {
+			"person": "tu",
+			"tone": "obiectiv, de încredere",
+			"bullet_density": "low",
+			"sentence_max_words": 25
+		}
+	},
+
+	"MYTH_VS_FACT": {
+		"label": "Mituri vs. Realitate",
+		"required_blocks": ["tldr", "myths", "common_mistakes", "try_this", "checklist", "see_also"],
+		"optional_blocks": [
+			{"key": "faq", "weight": 55},
+			{"key": "safety_callout", "weight": 40},
+			{"key": "pro_tips", "weight": 25}
+		],
+		"outline_rules": {
+			"min_sections": 6,
+			"max_sections": 10,
+			"intro_style": "surprising_fact",
+			"main_style": "myth_then_fact_pairs",
+			"notes": "Each myth as H2, followed by the fact. Use 'Mit:' and 'Realitate:' prefixes."
+		},
+		"style_hints": {
+			"person": "tu",
+			"tone": "informativ, calm, fără judecată",
+			"bullet_density": "medium",
+			"sentence_max_words": 22
+		}
+	},
+
+	"QUICK_WINS": {
+		"label": "Soluții rapide",
+		"required_blocks": ["tldr", "quick_wins_list", "common_mistakes", "try_this", "checklist", "see_also"],
+		"optional_blocks": [
+			{"key": "materials", "weight": 50},
+			{"key": "faq", "weight": 35},
+			{"key": "pro_tips", "weight": 45}
+		],
+		"outline_rules": {
+			"min_sections": 6,
+			"max_sections": 8,
+			"intro_style": "time_constraint",
+			"main_style": "short_actionable_items",
+			"notes": "Each item should be doable in under 10 minutes. Emphasize time."
+		},
+		"style_hints": {
+			"person": "tu",
+			"tone": "energic, scurt",
+			"bullet_density": "very_high",
+			"sentence_max_words": 18
+		}
+	},
+
+	"BUDGET_TIERS": {
+		"label": "Pe niveluri de buget",
+		"required_blocks": ["tldr", "budget_tiers", "common_mistakes", "try_this", "checklist", "see_also"],
+		"optional_blocks": [
+			{"key": "comparison_table", "weight": 55},
+			{"key": "costs", "weight": 70},
+			{"key": "materials", "weight": 40},
+			{"key": "faq", "weight": 30}
+		],
+		"outline_rules": {
+			"min_sections": 7,
+			"max_sections": 10,
+			"intro_style": "budget_reality",
+			"main_style": "three_tiers_low_mid_high",
+			"notes": "Structure around 3 budget tiers: economic, mediu, premium. Include approximate ranges."
+		},
+		"style_hints": {
+			"person": "tu",
+			"tone": "sincer, fără presiune",
+			"bullet_density": "medium",
+			"sentence_max_words": 22
+		}
+	},
+
+	"SAFETY_FIRST": {
+		"label": "Prioritate siguranță",
+		"required_blocks": ["tldr", "safety_callout", "steps", "common_mistakes", "try_this", "checklist", "see_also"],
+		"optional_blocks": [
+			{"key": "faq", "weight": 50},
+			{"key": "materials", "weight": 60},
+			{"key": "pro_tips", "weight": 20}
+		],
+		"outline_rules": {
+			"min_sections": 7,
+			"max_sections": 10,
+			"intro_style": "safety_warning",
+			"main_style": "safe_steps_with_warnings",
+			"notes": "Always place safety_callout immediately after TL;DR. Each risky step gets a warning. Never recommend dangerous mixes."
+		},
+		"style_hints": {
+			"person": "tu",
+			"tone": "serios, responsabil, grijuliu",
+			"bullet_density": "medium",
+			"sentence_max_words": 20
+		}
+	},
+
+	"TROUBLESHOOTING_HEAVY": {
+		"label": "Depanare extinsă",
+		"required_blocks": ["tldr", "diagnosis", "solutions", "common_mistakes", "try_this", "checklist", "see_also"],
+		"optional_blocks": [
+			{"key": "faq", "weight": 60},
+			{"key": "comparison_table", "weight": 30},
+			{"key": "safety_callout", "weight": 35},
+			{"key": "materials", "weight": 25}
+		],
+		"outline_rules": {
+			"min_sections": 7,
+			"max_sections": 10,
+			"intro_style": "problem_statement",
+			"main_style": "symptom_cause_fix",
+			"notes": "Start with common symptoms, then causes, then step-by-step fixes. Use if/then structure."
+		},
+		"style_hints": {
+			"person": "tu",
+			"tone": "calm, diagnostic, empatic",
+			"bullet_density": "medium",
+			"sentence_max_words": 22
+		}
+	}
+}

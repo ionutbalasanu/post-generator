@@ -1,0 +1,304 @@
+{
+  "profiles": [
+    {
+      "id": "conversational_case",
+      "intro_style": "Start with a relatable scenario or mini-story (2-3 sentences) that shows why this matters to the reader. No 'În acest articol' or 'Iată'.",
+      "rhetorical_moves": [
+        "Build from concrete to abstract",
+        "Use 'de exemplu' + specific situation",
+        "Layer: problem → why it happens → what to do"
+      ],
+      "section_moves": [
+        "Each section starts with WHY it matters",
+        "Embed 1-2 micro-scenarios per section",
+        "Use questions to transition: 'Dar ce faci dacă…?'"
+      ],
+      "closing_style": "Short practical takeaway (2 sentences max). Optional: point to next logical step.",
+      "banned_moves": [
+        "Starting with 'Iată X moduri…'",
+        "Generic headings like 'Sfaturi utile'",
+        "Closing with 'În concluzie' or 'Rezumând'"
+      ],
+      "density": {
+        "lists": "low",
+        "examples": "high",
+        "sentence_len": "mixed"
+      }
+    },
+    {
+      "id": "problem_solver",
+      "intro_style": "Open with the reader's frustration or problem (visceral). Make them feel seen. 1-2 paragraphs.",
+      "rhetorical_moves": [
+        "Validate the problem first",
+        "Explain the root cause briefly",
+        "Present solution in actionable chunks"
+      ],
+      "section_moves": [
+        "Frame each section as a solution to a sub-problem",
+        "Use imperatives: 'Verifică', 'Alege', 'Testează'",
+        "Warn about common mistakes inline"
+      ],
+      "closing_style": "Reassure + one final tip. No grand summary.",
+      "banned_moves": [
+        "Template phrases: 'Pas 1', 'Pas 2'",
+        "Empty reassurances: 'totul va fi bine'",
+        "Long recaps of what was already said"
+      ],
+      "density": {
+        "lists": "medium",
+        "examples": "high",
+        "sentence_len": "short"
+      }
+    },
+    {
+      "id": "myth_buster",
+      "intro_style": "Lead with a surprising or counterintuitive fact. Challenge common belief. Hook with curiosity.",
+      "rhetorical_moves": [
+        "State myth clearly",
+        "Present reality with evidence/reasoning",
+        "Add nuance: 'depinde de…', 'în anumite situații…'"
+      ],
+      "section_moves": [
+        "Structure: Myth → Reality → When/How",
+        "Use contrast: 'Mulți cred X, dar de fapt Y'",
+        "Avoid black-and-white framing"
+      ],
+      "closing_style": "Meta-takeaway: what readers should remember about how to think, not just what to do.",
+      "banned_moves": [
+        "Being condescending: 'evident', 'toată lumea știe'",
+        "Straw-manning: 'unii spun complet absurd…'",
+        "Ending with 'sper că acum știi'"
+      ],
+      "density": {
+        "lists": "low",
+        "examples": "medium",
+        "sentence_len": "mixed"
+      }
+    },
+    {
+      "id": "comparison_guide",
+      "intro_style": "Present the dilemma or choice the reader faces. Show both sides briefly (2-3 sentences each).",
+      "rhetorical_moves": [
+        "Frame as trade-offs, not winners/losers",
+        "Use criteria: cost, ease, time, safety",
+        "Provide decision framework: 'alege X dacă…'"
+      ],
+      "section_moves": [
+        "Compare dimension by dimension",
+        "Use balanced prose, not feature checklists",
+        "Include edge cases or exceptions"
+      ],
+      "closing_style": "Decision heuristic: 'În final, alege în funcție de…'. No forced recommendation.",
+      "banned_moves": [
+        "Hard selling one option",
+        "Feature dump tables without prose",
+        "Ignoring downsides of preferred option"
+      ],
+      "density": {
+        "lists": "medium",
+        "examples": "medium",
+        "sentence_len": "mixed"
+      }
+    },
+    {
+      "id": "procedural_flow",
+      "intro_style": "Explain outcome or benefit in 1 paragraph. Set expectation: time, difficulty, tools.",
+      "rhetorical_moves": [
+        "Walk through steps in narrative prose (not just bullets)",
+        "Explain WHY each step matters",
+        "Use 'mai întâi… apoi… în final…' for flow"
+      ],
+      "section_moves": [
+        "Each step is a mini-section with context",
+        "Embed troubleshooting inline: 'Dacă vezi X, fă Y'",
+        "Use visuals/analogies for complex steps"
+      ],
+      "closing_style": "What to expect after completing. Optional: variations or next level.",
+      "banned_moves": [
+        "Bare numbered lists without explanation",
+        "Robotic: 'Pasul 1: Fă X. Pasul 2: Fă Y'",
+        "Ignoring edge cases or failures"
+      ],
+      "density": {
+        "lists": "medium",
+        "examples": "high",
+        "sentence_len": "short"
+      }
+    },
+    {
+      "id": "explainer_qa",
+      "intro_style": "Open with the central question or curiosity. Hint at why it's interesting or counterintuitive.",
+      "rhetorical_moves": [
+        "Answer in layers: simple → nuanced → edge cases",
+        "Use analogies to clarify abstract concepts",
+        "Anticipate follow-up questions"
+      ],
+      "section_moves": [
+        "Each section addresses a sub-question",
+        "Use conversational asides: 'S-ar putea să te întrebi…'",
+        "Acknowledge uncertainty where appropriate"
+      ],
+      "closing_style": "Synthesize: one clear answer, but with caveats. Point to what still depends on context.",
+      "banned_moves": [
+        "Overly academic tone",
+        "Answering too quickly without depth",
+        "Flat Q&A list without narrative"
+      ],
+      "density": {
+        "lists": "low",
+        "examples": "high",
+        "sentence_len": "mixed"
+      }
+    },
+    {
+      "id": "seasonal_practical",
+      "intro_style": "Anchor to season/time/context: 'Acum că…', 'Cu toamna la ușă…'. Make it timely and specific.",
+      "rhetorical_moves": [
+        "Use temporal hooks: 'în perioada asta', 'înainte de…'",
+        "Ground in specific scenarios: 'dacă ai copii acasă…'",
+        "Prioritize: most urgent first"
+      ],
+      "section_moves": [
+        "Organize by urgency or timeline",
+        "Use 'până acum', 'în următoarele zile' for pacing",
+        "Include prep/prevention steps"
+      ],
+      "closing_style": "Deadline or reminder: 'până când…', 'nu amâna peste…'. Actionable.",
+      "banned_moves": [
+        "Generic advice that works year-round",
+        "Ignoring seasonal constraints",
+        "No sense of urgency or timing"
+      ],
+      "density": {
+        "lists": "medium",
+        "examples": "high",
+        "sentence_len": "short"
+      }
+    },
+    {
+      "id": "troubleshoot_diagnostic",
+      "intro_style": "Describe the symptom or failure state. Empathize: 'știi ce e enervant?'.",
+      "rhetorical_moves": [
+        "Diagnose: possible causes in order of likelihood",
+        "Test: how to confirm which cause",
+        "Fix: targeted solutions per cause"
+      ],
+      "section_moves": [
+        "Structure: Symptom → Cause → Test → Fix",
+        "Use decision trees: 'Dacă A, atunci… Dacă B, atunci…'",
+        "Include 'when to give up' or 'call a pro'"
+      ],
+      "closing_style": "Prevention tip or maintenance routine to avoid repeat.",
+      "banned_moves": [
+        "Skipping diagnosis and jumping to fix",
+        "One-size-fits-all solutions",
+        "Ignoring when DIY is unsafe"
+      ],
+      "density": {
+        "lists": "medium",
+        "examples": "high",
+        "sentence_len": "short"
+      }
+    },
+    {
+      "id": "minimal_zen",
+      "intro_style": "Start calm and direct. No drama. State benefit clearly in 1-2 sentences.",
+      "rhetorical_moves": [
+        "Prioritize simplicity: fewer steps, fewer tools",
+        "Use 'cel mai simplu mod' framing",
+        "Avoid over-explanation"
+      ],
+      "section_moves": [
+        "Short sections (3-4 sentences max)",
+        "One clear action per section",
+        "Minimal flourishes"
+      ],
+      "closing_style": "One sentence. No recap.",
+      "banned_moves": [
+        "Over-explaining obvious steps",
+        "Motivational language",
+        "Listing 10 variations when 2 suffice"
+      ],
+      "density": {
+        "lists": "low",
+        "examples": "medium",
+        "sentence_len": "short"
+      }
+    },
+    {
+      "id": "investigative_deep",
+      "intro_style": "Hook with a mystery or surprising observation. Build curiosity before explaining.",
+      "rhetorical_moves": [
+        "Layer information: surface → deeper → implications",
+        "Use 'de ce se întâmplă asta?' to guide",
+        "Connect to broader principle or pattern"
+      ],
+      "section_moves": [
+        "Each section peels back a layer",
+        "Use research/data points if available (from research_pack)",
+        "Balance depth with readability"
+      ],
+      "closing_style": "Synthesis: what this means for the reader's daily life. Meta-lesson.",
+      "banned_moves": [
+        "Dumping info without structure",
+        "Being pedantic or academic",
+        "Losing the 'so what?' thread"
+      ],
+      "density": {
+        "lists": "low",
+        "examples": "medium",
+        "sentence_len": "mixed"
+      }
+    },
+    {
+      "id": "rapid_tips",
+      "intro_style": "Promise quick wins. Set expectation: '5 minute', 'fără efort', 'doar 3 lucruri'.",
+      "rhetorical_moves": [
+        "Front-load value: most impactful first",
+        "Use concrete numbers: time, cost, effort",
+        "Keep each tip self-contained"
+      ],
+      "section_moves": [
+        "Each tip as a mini-section (paragraph + optional bullet)",
+        "Include 'când funcționează / când nu'",
+        "No long build-ups"
+      ],
+      "closing_style": "Pick one to start. No pressure to do all.",
+      "banned_moves": [
+        "Padding: 10 tips when 5 would do",
+        "Vague tips: 'fii atent', 'gândește-te bine'",
+        "Ignoring difficulty or prerequisites"
+      ],
+      "density": {
+        "lists": "high",
+        "examples": "medium",
+        "sentence_len": "short"
+      }
+    },
+    {
+      "id": "contextual_local",
+      "intro_style": "Ground in local/cultural context: Romanian climate, availability, habits. Make it feel specific to 'here'.",
+      "rhetorical_moves": [
+        "Use local examples: 'la magazinele din zona ta', 'în blocul românesc tipic'",
+        "Acknowledge constraints: 'fără acces la X', 'cu bugete mici'",
+        "Adapt advice to realities: heating, humidity, small spaces"
+      ],
+      "section_moves": [
+        "Mention specific brands/stores if relevant (common ones)",
+        "Adapt timing to local seasons/schedule",
+        "Include workarounds for local constraints"
+      ],
+      "closing_style": "Practical note about what's realistic here. No aspirational fluff.",
+      "banned_moves": [
+        "Generic global advice",
+        "Assuming access to specialty stores/tools",
+        "Ignoring Romanian-specific constraints"
+      ],
+      "density": {
+        "lists": "medium",
+        "examples": "high",
+        "sentence_len": "mixed"
+      }
+    }
+  ]
+}

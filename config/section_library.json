@@ -1,0 +1,203 @@
+{
+	"_doc": "Section Library for Posts Generator. Each block defines its HTML render contract, detection rules (heading text to match), and CSS classes. To add a new block: add an entry with a unique key, then reference it from layout_profiles.json.",
+
+	"tldr": {
+		"label": "TL;DR",
+		"render_contract": "<section class=\"pg-card pg-tldr\" data-pg=\"tldr\"><h2>TL;DR</h2><ul>…</ul></section>",
+		"detection_headings": ["TL;DR", "TLDR", "Rezumat"],
+		"wrapper_tag": "section",
+		"css_class": "pg-card pg-tldr",
+		"data_pg": "tldr",
+		"stop_at_next_h2": true,
+		"is_brand_required": true
+	},
+
+	"common_mistakes": {
+		"label": "Greșeli frecvente",
+		"render_contract": "<section class=\"pg-section pg-section--mistakes\" data-pg=\"mistakes\"><h2>Greșeli frecvente</h2><ul>…</ul></section>",
+		"detection_headings": ["Greșeli frecvente", "Greseli frecvente", "Greșeli comune"],
+		"wrapper_tag": "section",
+		"css_class": "pg-section pg-section--mistakes",
+		"data_pg": "mistakes",
+		"stop_at_next_h2": true,
+		"is_brand_required": true
+	},
+
+	"try_this": {
+		"label": "Dacă nu merge, încearcă…",
+		"render_contract": "<section class=\"pg-card pg-try\" data-pg=\"try\"><h2>Dacă nu merge, încearcă…</h2><ul>…</ul></section>",
+		"detection_headings": ["Dacă nu merge", "Daca nu merge", "Dacă nu funcționează"],
+		"wrapper_tag": "section",
+		"css_class": "pg-card pg-try",
+		"data_pg": "try",
+		"stop_at_next_h2": true,
+		"is_brand_required": true
+	},
+
+	"checklist": {
+		"label": "Mini-checklist",
+		"render_contract": "<section class=\"pg-card pg-checklist\" data-pg=\"checklist\"><h2>Mini-checklist</h2><ul>…</ul></section>",
+		"detection_headings": ["Mini-checklist", "Mini checklist", "Checklist"],
+		"wrapper_tag": "section",
+		"css_class": "pg-card pg-checklist",
+		"data_pg": "checklist",
+		"stop_at_next_h2": true,
+		"is_brand_required": true
+	},
+
+	"see_also": {
+		"label": "Vezi și…",
+		"render_contract": "<footer class=\"pg-footer\" data-pg=\"see_also\"><h2>Vezi și…</h2><p>…</p></footer>",
+		"detection_headings": ["Vezi și", "Vezi si", "Citește și"],
+		"wrapper_tag": "footer",
+		"css_class": "pg-footer",
+		"data_pg": "see_also",
+		"stop_at_next_h2": false,
+		"is_brand_required": true
+	},
+
+	"faq": {
+		"label": "Întrebări frecvente (FAQ)",
+		"render_contract": "<section class=\"pg-faq\" data-pg=\"faq\"><h2>Întrebări frecvente</h2><details class=\"pg-acc\"><summary>Q</summary><div class=\"pg-acc__content\"><p>A</p></div></details>…</section>",
+		"detection_headings": ["Întrebări frecvente", "FAQ", "Intrebari frecvente"],
+		"wrapper_tag": "section",
+		"css_class": "pg-faq",
+		"data_pg": "faq",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"safety_callout": {
+		"label": "Avertisment siguranță",
+		"render_contract": "<section class=\"pg-callout pg-callout--warn\" data-pg=\"safety\"><h2>⚠ Atenție</h2><p>…</p></section>",
+		"detection_headings": ["Atenție", "Avertisment", "Siguranță", "Pericol"],
+		"wrapper_tag": "section",
+		"css_class": "pg-callout pg-callout--warn",
+		"data_pg": "safety",
+		"stop_at_next_h2": true,
+		"is_brand_required": false,
+		"placement_hint": "after_tldr"
+	},
+
+	"comparison_table": {
+		"label": "Tabel comparativ",
+		"render_contract": "<section class=\"pg-section\" data-pg=\"comparison\"><h2>Comparație</h2><table class=\"pg-table\"><thead>…</thead><tbody>…</tbody></table></section>",
+		"detection_headings": ["Comparație", "Comparatie", "Versus", "Tabel comparativ"],
+		"wrapper_tag": "section",
+		"css_class": "pg-section",
+		"data_pg": "comparison",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"materials": {
+		"label": "Ce ai nevoie / Materiale",
+		"render_contract": "<section class=\"pg-card pg-materials\" data-pg=\"materials\"><h2>Ce ai nevoie</h2><ul>…</ul></section>",
+		"detection_headings": ["Ce ai nevoie", "Materiale", "Ingrediente", "Ustensile"],
+		"wrapper_tag": "section",
+		"css_class": "pg-card pg-materials",
+		"data_pg": "materials",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"pro_tips": {
+		"label": "Sfaturi de la experți",
+		"render_contract": "<section class=\"pg-card pg-pro-tips\" data-pg=\"pro_tips\"><h2>Sfaturi bonus</h2><ul>…</ul></section>",
+		"detection_headings": ["Sfaturi bonus", "Sfaturi pro", "Tips", "Pro tips"],
+		"wrapper_tag": "section",
+		"css_class": "pg-card pg-pro-tips",
+		"data_pg": "pro_tips",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"costs": {
+		"label": "Costuri estimative",
+		"render_contract": "<section class=\"pg-card pg-costs\" data-pg=\"costs\"><h2>Cât costă?</h2><p>…</p></section>",
+		"detection_headings": ["Cât costă", "Cat costa", "Costuri", "Buget"],
+		"wrapper_tag": "section",
+		"css_class": "pg-card pg-costs",
+		"data_pg": "costs",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"steps": {
+		"label": "Pași de urmat",
+		"render_contract": "<section class=\"pg-section\" data-pg=\"steps\"><h2>Pași</h2><ol>…</ol></section>",
+		"detection_headings": ["Pași", "Pasi", "Cum faci", "Instrucțiuni"],
+		"wrapper_tag": "section",
+		"css_class": "pg-section",
+		"data_pg": "steps",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"list_main": {
+		"label": "Lista principală",
+		"render_contract": "<section class=\"pg-section\" data-pg=\"list_main\"><h2>{N} {keyword}</h2><ol>…</ol></section>",
+		"detection_headings": [],
+		"wrapper_tag": "section",
+		"css_class": "pg-section",
+		"data_pg": "list_main",
+		"stop_at_next_h2": true,
+		"is_brand_required": false,
+		"notes": "Detected via number promise in title."
+	},
+
+	"myths": {
+		"label": "Mituri și realitate",
+		"render_contract": "<section class=\"pg-section\" data-pg=\"myths\"><h2>Mituri populare</h2>…</section>",
+		"detection_headings": ["Mituri", "Mit vs", "Mit:", "Mituri populare"],
+		"wrapper_tag": "section",
+		"css_class": "pg-section",
+		"data_pg": "myths",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"quick_wins_list": {
+		"label": "Soluții rapide",
+		"render_contract": "<section class=\"pg-section\" data-pg=\"quick_wins\"><h2>Soluții rapide</h2><ul>…</ul></section>",
+		"detection_headings": ["Soluții rapide", "Quick wins", "Rapid"],
+		"wrapper_tag": "section",
+		"css_class": "pg-section",
+		"data_pg": "quick_wins",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"budget_tiers": {
+		"label": "Niveluri de buget",
+		"render_contract": "<section class=\"pg-section\" data-pg=\"budget_tiers\"><h2>Opțiuni pe buget</h2>…</section>",
+		"detection_headings": ["Opțiuni pe buget", "Economic", "Buget", "Varianta economică"],
+		"wrapper_tag": "section",
+		"css_class": "pg-section",
+		"data_pg": "budget_tiers",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"diagnosis": {
+		"label": "Diagnostic / Simptome",
+		"render_contract": "<section class=\"pg-section\" data-pg=\"diagnosis\"><h2>Identifică problema</h2><ul>…</ul></section>",
+		"detection_headings": ["Identifică problema", "Simptome", "Diagnostic", "Ce se întâmplă"],
+		"wrapper_tag": "section",
+		"css_class": "pg-section",
+		"data_pg": "diagnosis",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	},
+
+	"solutions": {
+		"label": "Soluții",
+		"render_contract": "<section class=\"pg-section\" data-pg=\"solutions\"><h2>Soluții</h2><ol>…</ol></section>",
+		"detection_headings": ["Soluții", "Solutii", "Rezolvare", "Fix"],
+		"wrapper_tag": "section",
+		"css_class": "pg-section",
+		"data_pg": "solutions",
+		"stop_at_next_h2": true,
+		"is_brand_required": false
+	}
+}

@@ -1,0 +1,186 @@
+/* Posts Generator – Frontend Styles
+ * ═══════════════════════════════════════════════════════════
+ * Override these CSS variables on .pg-article in your theme:
+ *   --pg-accent-rgb, --pg-warn-rgb, --pg-tip-rgb
+ *   --pg-card-bg, --pg-border
+ * ═══════════════════════════════════════════════════════════
+ */
+.pg-article {
+  --pg-accent: rgb(var(--pg-accent-rgb, 34, 113, 177));
+  --pg-accent-rgb: 34, 113, 177;
+  --pg-card-bg: rgba(var(--pg-accent-rgb), 0.06);
+  --pg-border: rgba(var(--pg-accent-rgb), 0.25);
+  --pg-warn-rgb: 220, 53, 69;
+  --pg-warn-bg: rgba(var(--pg-warn-rgb), 0.07);
+  --pg-warn-border: rgba(var(--pg-warn-rgb), 0.3);
+  --pg-tip-rgb: 25, 135, 84;
+  --pg-tip-bg: rgba(var(--pg-tip-rgb), 0.06);
+  --pg-tip-border: rgba(var(--pg-tip-rgb), 0.3);
+  margin: 0;
+  line-height: 1.7;
+}
+
+/* ── Card base (shared by TL;DR and rare cards) ─────────── */
+.pg-article .pg-card,
+.pg-article .ai-card {
+  background: var(--pg-card-bg);
+  border: 1px solid var(--pg-border);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  margin: 1.25rem 0;
+}
+
+/* ── TL;DR ─────────────────────────────────────────────── */
+.pg-article .pg-tldr,
+.pg-article .ai-tldr {
+  background: var(--pg-card-bg);
+  border: 1px solid var(--pg-border);
+  border-left: 4px solid var(--pg-accent);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  margin: 1.25rem 0;
+}
+.pg-article .pg-tldr h2,
+.pg-article .ai-tldr h2 {
+  margin-top: 0;
+  font-size: 1.1em;
+}
+
+/* ── Callout base ──────────────────────────────────────── */
+.pg-article .pg-callout {
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  margin: 1.25rem 0;
+}
+
+/* Warning callout (⚠ Atenție) */
+.pg-article .pg-warning,
+.pg-article .ai-warning,
+.pg-article .pg-callout--warn,
+.pg-article .pg-callout--warning {
+  background: var(--pg-warn-bg);
+  border: 1px solid var(--pg-warn-border);
+  border-left: 4px solid var(--pg-warn-border);
+}
+.pg-article .pg-warning h2,
+.pg-article .pg-warning h3,
+.pg-article .ai-warning h2,
+.pg-article .ai-warning h3,
+.pg-article .pg-callout--warn h2,
+.pg-article .pg-callout--warning h2 {
+  color: rgb(var(--pg-warn-rgb));
+  margin-top: 0;
+}
+
+/* Tip callout (Detaliu practic) */
+.pg-article .pg-tip {
+  background: var(--pg-tip-bg);
+  border: 1px solid var(--pg-tip-border);
+  border-left: 4px solid var(--pg-tip-border);
+}
+.pg-article .pg-tip h2,
+.pg-article .pg-tip h3 {
+  color: rgb(var(--pg-tip-rgb));
+  margin-top: 0;
+}
+
+/* ── Accordion (FAQ) ───────────────────────────────────── */
+.pg-article .pg-faq {
+  margin: 1.5rem 0;
+}
+.pg-article .pg-acc,
+.pg-article .ai-faq {
+  border: 1px solid var(--pg-border);
+  border-radius: 8px;
+  padding: 0.35rem 0.75rem;
+  margin: 0.6rem 0;
+  background: rgba(var(--pg-accent-rgb), 0.03);
+}
+.pg-article .pg-acc summary,
+.pg-article .ai-faq summary {
+  cursor: pointer;
+  font-weight: 600;
+  outline: none;
+  padding: 0.4rem 0;
+}
+.pg-article .pg-acc[open] summary,
+.pg-article .ai-faq[open] summary {
+  margin-bottom: 0.25rem;
+}
+.pg-article .pg-acc__content {
+  margin-top: 0.5rem;
+  padding-bottom: 0.25rem;
+}
+.pg-article .ai-faq p {
+  margin-top: 0.5rem;
+  padding-bottom: 0.25rem;
+}
+
+/* ── Table ─────────────────────────────────────────────── */
+.pg-article .pg-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.95em;
+}
+.pg-article .pg-table th,
+.pg-article .pg-table td {
+  border: 1px solid var(--pg-border);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+.pg-article .pg-table thead th {
+  background: var(--pg-card-bg);
+  font-weight: 600;
+}
+.pg-article .pg-table tbody tr:nth-child(even) {
+  background: rgba(var(--pg-accent-rgb), 0.02);
+}
+
+/* ── Section styling ───────────────────────────────────── */
+.pg-article .pg-section {
+  margin: 1.25rem 0;
+}
+.pg-article .pg-section--mistakes {
+  border-left: 3px solid var(--pg-warn-border);
+  padding-left: 1rem;
+}
+
+/* ── Footer ────────────────────────────────────────────── */
+.pg-article .pg-footer {
+  border-top: 1px solid var(--pg-border);
+  padding-top: 0.75rem;
+  margin-top: 1.5rem;
+  opacity: 0.9;
+}
+
+/* ── Checklist ─────────────────────────────────────────── */
+.pg-article .pg-checklist ul,
+.pg-article .pg-checklist ol {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.5rem 0 0;
+}
+.pg-article .pg-checklist li {
+  position: relative;
+  padding-left: 1.6rem;
+  margin: 0.3rem 0;
+}
+.pg-article .pg-checklist li::before {
+  content: "";
+  position: absolute;
+  left: 0.2rem;
+  top: 0.45rem;
+  width: 0.45rem;
+  height: 0.75rem;
+  border-right: 2px solid rgba(var(--pg-accent-rgb), 0.9);
+  border-bottom: 2px solid rgba(var(--pg-accent-rgb), 0.9);
+  transform: rotate(45deg);
+}
+
+/* ── Dark palette override ─────────────────────────────── */
+.pg-article.pg-palette-dark {
+  --pg-accent-rgb: 100, 180, 255;
+  --pg-warn-rgb: 255, 100, 100;
+  --pg-tip-rgb: 80, 200, 120;
+}

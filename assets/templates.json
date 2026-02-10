@@ -1,0 +1,39 @@
+{
+  "templates": [
+    {
+      "id": "article",
+      "name": "Articol",
+      "description": "Articol informativ 900-1400 cuvinte"
+    },
+    {
+      "id": "list",
+      "name": "Listă",
+      "description": "Listă cu sfaturi sau idei"
+    },
+    {
+      "id": "howto",
+      "name": "Ghid pas cu pas",
+      "description": "Ghid practic"
+    }
+  ],
+  "editorial_structure": {
+    "description": "Facebook-native article structure enforced in draft and edit; validated in QA.",
+    "blocks": [
+      { "id": "h1_title", "name": "Titlu H1", "constraint": "55-80 caractere, concret" },
+      { "id": "subtitle", "name": "Subtitlu", "constraint": "1 linie, promisiune + pentru cine" },
+      { "id": "tldr", "name": "TL;DR", "constraint": "max 3 rânduri" },
+      { "id": "intro", "name": "Introducere", "constraint": "80-120 cuvinte max" },
+      { "id": "main_sections", "name": "Secțiuni principale", "constraint": "6-10 secțiuni scurte" },
+      { "id": "greseli_frecvente", "name": "Greșeli frecvente", "constraint": "3-6 bullet-uri" },
+      { "id": "daca_nu_merge", "name": "Dacă nu merge, încearcă…", "constraint": "3-5 bullet-uri" },
+      { "id": "mini_checklist", "name": "Mini-checklist", "constraint": "8-12 bullet-uri la final" },
+      { "id": "cta_internal", "name": "CTA intern", "constraint": "1 bloc „Vezi și…” fără cereri de like/share" }
+    ],
+    "section_titles": {
+      "greseli_frecvente": "Greșeli frecvente",
+      "daca_nu_merge": "Dacă nu merge, încearcă…",
+      "mini_checklist": "Mini-checklist",
+      "vezi_si": "Vezi și"
+    }
+  }
+}
