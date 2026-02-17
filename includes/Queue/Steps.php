@@ -12,6 +12,9 @@ use PG\PostsGenerator\Analytics;
 use PG\PostsGenerator\Providers\OpenAI;
 use PG\PostsGenerator\Providers\Pexels;
 use PG\PostsGenerator\Providers\Facebook;
+use PG\PostsGenerator\Evidence\SourcePack;
+use PG\PostsGenerator\Evidence\FactPack;
+use PG\PostsGenerator\Text;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -46,7 +49,7 @@ final class Steps {
 	// #endregion
 
 
-	const STEPS = [
+	const STEPS_V1 = [
 		'step_choose_topic',
 		'build_spec',
 		'build_brief',
@@ -67,17 +70,94 @@ final class Steps {
 		'collect_insights',
 	];
 
-	/** Returnează pasul următor după $current_step sau null dacă e ultimul. */
-	public static function get_next_step( $current_step ) {
-		$idx = array_search( $current_step, self::STEPS, true );
-		if ( $idx === false || $idx === count( self::STEPS ) - 1 ) {
+	const STEPS_V2 = [
+		'step_choose_topic',
+		'build_spec',
+		'build_brief',
+		'prewrite_gate',
+		'source_pack',
+		'fact_pack',
+		'research_pack',
+		'write_excerpt',
+		'excerpt_gate',
+		'expand_draft',
+		'value_precheck',
+		'edit_pass',
+		'value_gate',
+		'qa_gate',
+		'edit_fix',
+		'uniqueness_gate',
+		'seo_social',
+		'media',
+		'schedule_wp',
+		'facebook_post',
+		'collect_insights',
+	];
+
+	// Backward compatible alias used by legacy code paths.
+	const STEPS = self::STEPS_V1;
+
+	private static function normalize_pipeline_version( $version ) {
+		$version = strtolower( trim( (string) $version ) );
+		return in_array( $version, [ 'v1', 'v2' ], true ) ? $version : 'v1';
+	}
+
+	private static function get_steps_for_pipeline( $version, $payload = [] ) {
+		$version = self::normalize_pipeline_version( $version );
+		if ( $version !== 'v2' ) {
+			return self::STEPS_V1;
+		}
+		$steps = self::STEPS_V2;
+		$enable_edit_pass = null;
+		if ( is_array( $payload ) && array_key_exists( 'enable_edit_pass_v2', $payload ) ) {
+			$enable_edit_pass = (bool) $payload['enable_edit_pass_v2'];
+		}
+		if ( $enable_edit_pass === null ) {
+			$enable_edit_pass = (bool) Settings::get( 'pg_enable_edit_pass_v2', false );
+		}
+		if ( ! $enable_edit_pass ) {
+			$steps = array_values(
+				array_filter(
+					$steps,
+					function( $step ) {
+						return $step !== 'edit_pass';
+					}
+				)
+			);
+		}
+		return $steps;
+	}
+
+	private static function resolve_pipeline_version( $run ) {
+		$payload = is_array( $run['payload'] ?? null ) ? $run['payload'] : [];
+		$raw_payload_version = (string) ( $payload['pipeline_version'] ?? '' );
+		if ( $raw_payload_version !== '' ) {
+			return self::normalize_pipeline_version( $raw_payload_version );
+		}
+		return self::normalize_pipeline_version( Settings::get( 'pg_pipeline_version', 'v1' ) );
+	}
+
+	private static function get_next_step_from_list( $current_step, array $steps ) {
+		$idx = array_search( $current_step, $steps, true );
+		if ( $idx === false || $idx === count( $steps ) - 1 ) {
 			return null;
 		}
-		return self::STEPS[ $idx + 1 ];
+		return $steps[ $idx + 1 ];
+	}
+
+	private static function get_next_step_for_run( $run, $current_step ) {
+		$pipeline = self::resolve_pipeline_version( $run );
+		$payload = is_array( $run['payload'] ?? null ) ? $run['payload'] : [];
+		return self::get_next_step_from_list( $current_step, self::get_steps_for_pipeline( $pipeline, $payload ) );
+	}
+
+	/** Returnează pasul următor după $current_step sau null dacă e ultimul. */
+	public static function get_next_step( $current_step ) {
+		return self::get_next_step_from_list( $current_step, self::STEPS_V1 );
 	}
 
 	/** Statuses after which no step must run and no requeue must happen (stops advance/cron loop). */
-	const TERMINAL_STATUSES = [ 'done', 'failed', 'blocked', 'needs_manual_review' ];
+	const TERMINAL_STATUSES = [ 'done', 'failed', 'blocked', 'needs_manual_review', 'cancelled' ];
 
 	public static function run_step( $run_id, $step_name ) {
 		$run = RunRepository::get( $run_id );
@@ -90,7 +170,10 @@ final class Steps {
 			Logger::log( $run_id, $step_name, "Run in terminal status=$status; skipping (no requeue)", 'info' );
 			return;
 		}
-		if ( ! in_array( $step_name, self::STEPS, true ) ) {
+		$pipeline_version = self::resolve_pipeline_version( $run );
+		$run_payload = is_array( $run['payload'] ?? null ) ? $run['payload'] : [];
+		$steps = self::get_steps_for_pipeline( $pipeline_version, $run_payload );
+		if ( ! in_array( $step_name, $steps, true ) ) {
 			Logger::log( $run_id, $step_name ?: 'run_step', 'Invalid step: ' . $step_name, 'error' );
 			return;
 		}
@@ -114,6 +197,22 @@ final class Steps {
 		try {
 			$run = RunRepository::get( $run_id );
 			$payload = is_array( $run['payload'] ?? null ) ? $run['payload'] : [];
+			$payload_changed = false;
+			if ( empty( $payload['pipeline_version'] ) ) {
+				$payload['pipeline_version'] = $pipeline_version;
+				$payload_changed = true;
+			}
+			if ( $pipeline_version === 'v2' && ! array_key_exists( 'enable_edit_pass_v2', $payload ) ) {
+				$payload['enable_edit_pass_v2'] = (bool) Settings::get( 'pg_enable_edit_pass_v2', false );
+				$payload_changed = true;
+			}
+			if ( $payload_changed ) {
+				self::set_run_payload( $run_id, $payload );
+			}
+			if ( self::maybe_stop_on_budget_exceeded( $run_id, $step_name, $payload ) ) {
+				Logger::log( $run_id, $step_name, 'Stopping run because token budget already exceeded before step execution.', 'warning' );
+				return;
+			}
 			$steps_done = isset( $payload['steps_done'] ) && is_array( $payload['steps_done'] ) ? $payload['steps_done'] : [];
 			// #region agent log
 			if ( ! empty( $steps_done[ $step_name ] ) ) {
@@ -121,15 +220,15 @@ final class Steps {
 				// #endregion
 				Logger::log( $run_id, $step_name, 'Step already done (idempotent)', 'info' );
 				// Advance pipeline so we don't get stuck (e.g. after fact_safety retry, safety_rewrite is already done).
-				$next = self::get_next_step( $step_name );
+				$next = self::get_next_step_for_run( $run, $step_name );
 				if ( $next !== null ) {
 					self::schedule_next( $run_id, $next );
 				}
 				return;
 			}
 			$current_step = $run['step'] ?? '';
-			$idx_current = array_search( $current_step, self::STEPS, true );
-			$idx_this    = array_search( $step_name, self::STEPS, true );
+			$idx_current = array_search( $current_step, $steps, true );
+			$idx_this    = array_search( $step_name, $steps, true );
 			$past_and_output = ( $idx_current !== false && $idx_this !== false && $idx_current > $idx_this && self::step_has_output( $run, $step_name ) );
 			// #region agent log
 			if ( $past_and_output ) {
@@ -138,7 +237,7 @@ final class Steps {
 			// #endregion
 			if ( $past_and_output ) {
 				Logger::log( $run_id, $step_name, 'Step already past and output exists (idempotent)', 'info' );
-				$next = self::get_next_step( $step_name );
+				$next = self::get_next_step_for_run( $run, $step_name );
 				if ( $next !== null ) {
 					self::schedule_next( $run_id, $next );
 				}
@@ -180,11 +279,32 @@ final class Steps {
 				case 'build_brief':
 					self::step_build_brief( $run_id, $run );
 					break;
+				case 'prewrite_gate':
+					self::step_prewrite_gate( $run_id, $run );
+					break;
+				case 'source_pack':
+					self::step_source_pack( $run_id, $run );
+					break;
+				case 'fact_pack':
+					self::step_fact_pack( $run_id, $run );
+					break;
 				case 'research_pack':
 					self::step_research_pack( $run_id, $run );
 					break;
+				case 'write_excerpt':
+					self::step_write_excerpt( $run_id, $run );
+					break;
+				case 'excerpt_gate':
+					self::step_excerpt_gate( $run_id, $run );
+					break;
+				case 'expand_draft':
+					self::step_expand_draft( $run_id, $run );
+					break;
 				case 'write_draft':
 					self::step_write_draft( $run_id, $run );
+					break;
+				case 'value_precheck':
+					self::step_value_precheck( $run_id, $run );
 					break;
 		case 'edit_pass':
 			self::step_edit_pass( $run_id, $run );
@@ -253,10 +373,24 @@ final class Steps {
 				return ! empty( $payload['spec'] );
 			case 'build_brief':
 				return ! empty( $payload['brief'] );
+			case 'prewrite_gate':
+				return ! empty( $payload['gate_results']['prewrite_gate'] );
+			case 'source_pack':
+				return array_key_exists( 'source_pack', $payload );
+			case 'fact_pack':
+				return array_key_exists( 'fact_pack', $payload );
 			case 'research_pack':
 				return array_key_exists( 'research_pack', $payload );
+			case 'write_excerpt':
+				return ! empty( $payload['excerpt_html'] );
+			case 'excerpt_gate':
+				return ! empty( $payload['gate_results']['excerpt_gate'] );
+			case 'expand_draft':
+				return ! empty( $payload['content'] );
 			case 'write_draft':
 				return ! empty( $payload['content'] );
+			case 'value_precheck':
+				return ! empty( $payload['gate_results']['value_precheck'] );
 			case 'edit_pass':
 				return ! empty( $payload['content'] );
 			case 'value_gate':
@@ -306,6 +440,66 @@ final class Steps {
 		global $wpdb;
 		$table = DB::get_table( 'runs' );
 		$wpdb->update( $table, [ 'payload' => wp_json_encode( $payload ) ], [ 'id' => $run_id ], [ '%s' ], [ '%d' ] );
+	}
+
+	private static function maybe_stop_on_budget_exceeded( $run_id, $step_name, &$payload ) {
+		$budget_total = (int) Settings::get( 'pg_token_budget_total', 12000 );
+		$stop_on_exceed = (bool) Settings::get( 'pg_stop_on_budget_exceed', true );
+		$current_total = (int) ( $payload['token_spent_total'] ?? 0 );
+		$evaluation = BudgetHelper::evaluate( $current_total, $budget_total, $stop_on_exceed );
+		if ( empty( $evaluation['exceeded'] ) ) {
+			return false;
+		}
+		$payload['budget'] = [
+			'limit_total'      => (int) $evaluation['budget_total'],
+			'spent_total'      => (int) $evaluation['spent_total'],
+			'stop_on_exceed'   => (bool) $evaluation['stop_on_exceed'],
+			'remaining'        => (int) $evaluation['remaining'],
+			'exceeded'         => true,
+			'exceeded_at_step' => $step_name,
+			'token_by_step'    => is_array( $payload['token_spent_by_step'] ?? null ) ? $payload['token_spent_by_step'] : [],
+		];
+		$payload['last_issues'] = array_values( array_merge(
+			(array) ( $payload['last_issues'] ?? [] ),
+			[
+				[
+					'type'    => 'budget',
+					'code'    => 'BUDGET_EXCEEDED',
+					'message' => 'Token budget exceeded: spent=' . $current_total . ' limit=' . $budget_total . '.',
+				],
+			]
+		) );
+		self::set_run_payload( $run_id, $payload );
+		Logger::log( $run_id, $step_name, 'budget_exceeded spent=' . $current_total . ' limit=' . $budget_total, 'warning' );
+		if ( empty( $evaluation['should_stop'] ) ) {
+			return false;
+		}
+		$reason = 'budget_exceeded; spent=' . $current_total . '; limit=' . $budget_total . '; by_step=' . wp_json_encode( $payload['token_spent_by_step'] ?? [] );
+		RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
+		return true;
+	}
+
+	private static function record_token_usage( $run_id, $step_name, $tokens_in, $tokens_out ) {
+		$tokens_in = max( 0, (int) $tokens_in );
+		$tokens_out = max( 0, (int) $tokens_out );
+		$step_spent = $tokens_in + $tokens_out;
+		if ( $step_spent <= 0 ) {
+			return false;
+		}
+		$payload = self::get_run_payload( $run_id );
+		if ( ! is_array( $payload['token_spent_by_step'] ?? null ) ) {
+			$payload['token_spent_by_step'] = [];
+		}
+		$payload['token_spent_by_step'][ $step_name ] = (int) ( $payload['token_spent_by_step'][ $step_name ] ?? 0 ) + $step_spent;
+		$payload['token_spent_total'] = (int) ( $payload['token_spent_total'] ?? 0 ) + $step_spent;
+		$payload['token_last_step'] = [
+			'step'       => $step_name,
+			'tokens_in'  => $tokens_in,
+			'tokens_out' => $tokens_out,
+			'spent'      => $step_spent,
+		];
+		self::set_run_payload( $run_id, $payload );
+		return self::maybe_stop_on_budget_exceeded( $run_id, $step_name, $payload );
 	}
 
 	/** Required section titles for Facebook-native structure (assets/templates.json). */
@@ -1956,6 +2150,19 @@ final class Steps {
 			}
 		}
 		$json['title'] = self::utf8_clean( (string) ( $json['title'] ?? '' ) );
+		$subject_anchor = self::get_subject_anchor( $run, $payload, $subject );
+		$title_guard_threshold = (float) Settings::get( 'pg_brief_title_similarity_threshold', PrewriteGateHelper::DEFAULT_TITLE_SIMILARITY_THRESHOLD );
+		$title_guard = PrewriteGateHelper::evaluate_title_guard(
+			(string) ( $json['title'] ?? '' ),
+			$subject_anchor,
+			$title_guard_threshold
+		);
+		if ( ! empty( $title_guard['reject'] ) ) {
+			$json['title'] = self::utf8_clean( $subject_anchor );
+			$payload['brief_title_rejected'] = true;
+			$payload['title_source'] = 'candidate';
+			Logger::log( $run_id, 'build_brief', 'brief_title_rejected similarity=' . (string) ( $title_guard['similarity'] ?? '0' ) . ' threshold=' . $title_guard_threshold . ' using candidate title', 'warning' );
+		}
 
 		// Record this outline in history.
 		self::record_intent( $intent, $fingerprint );
@@ -2001,6 +2208,7 @@ final class Steps {
 		$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 		$tokens_out = $out['usage']['completion_tokens'] ?? 0;
 		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
+		self::record_token_usage( $run_id, 'build_brief', $tokens_in, $tokens_out );
 
 		$payload = self::get_run_payload( $run_id );
 		$payload['brief']    = $json;
@@ -2018,18 +2226,777 @@ final class Steps {
 		$payload['similarity_blocked'] = $similarity_blocked;
 		$payload['style_profile_id'] = $style_profile_id;
 		$payload['style_profile'] = $style_profile;
+		$payload['brief_title_guard'] = $title_guard;
 		self::set_run_payload( $run_id, $payload );
 		self::mark_step_done( $run_id, 'build_brief' );
-		self::schedule_next( $run_id, 'research_pack' );
+		self::schedule_next( $run_id, self::is_pipeline_v2_run( $run, $payload ) ? 'prewrite_gate' : 'research_pack' );
 		self::record_title_history( $json['title'] ?? '' );
 		$elapsed = $timer();
 		Logger::log( $run_id, 'build_brief', "end duration={$elapsed}ms tokens_in=$tokens_in tokens_out=$tokens_out intent=$intent similarity_blocked=" . ( $similarity_blocked ? 'yes' : 'no' ) . " sections=" . count( $outline ) . " howto_ratio=" . round( $howto_ratio, 2 ) . " max_ratio=" . round( $max_howto_ratio, 2 ) . " is_howto_like=" . ( $is_howto_like ? 'yes' : 'no' ) . " title_rewritten=" . ( $title_rewritten ? 'yes' : 'no' ), 'info' );
 	}
 
+	private static function is_pipeline_v2_run( $run, $payload = [] ) {
+		if ( ! empty( $payload['pipeline_version'] ) ) {
+			return self::normalize_pipeline_version( $payload['pipeline_version'] ) === 'v2';
+		}
+		return self::resolve_pipeline_version( $run ) === 'v2';
+	}
+
+	private static function is_edit_pass_enabled_for_run( $payload ) {
+		if ( is_array( $payload ) && array_key_exists( 'enable_edit_pass_v2', $payload ) ) {
+			return (bool) $payload['enable_edit_pass_v2'];
+		}
+		return (bool) Settings::get( 'pg_enable_edit_pass_v2', false );
+	}
+
+	private static function get_content_mode_for_run( $payload ) {
+		$mode = '';
+		if ( is_array( $payload ) && ! empty( $payload['content_mode'] ) ) {
+			$mode = (string) $payload['content_mode'];
+		}
+		if ( $mode === '' ) {
+			$mode = (string) Settings::get( 'pg_content_mode', 'news' );
+		}
+		$mode = strtolower( trim( $mode ) );
+		if ( ! in_array( $mode, [ 'news', 'evergreen' ], true ) ) {
+			$mode = 'news';
+		}
+		return $mode;
+	}
+
+	private static function is_news_mode_run( $payload ) {
+		return self::get_content_mode_for_run( $payload ) === 'news';
+	}
+
+	private static function get_news_word_bounds() {
+		$min = max( 200, (int) Settings::get( 'pg_news_word_min', 600 ) );
+		$max = max( $min + 50, (int) Settings::get( 'pg_news_word_max', 900 ) );
+		return [ $min, $max ];
+	}
+
+	private static function normalize_model_key( $key, $fallback = 'economy' ) {
+		$key = strtolower( trim( (string) $key ) );
+		if ( ! in_array( $key, [ 'economy', 'premium' ], true ) ) {
+			$key = $fallback;
+		}
+		return $key;
+	}
+
+	private static function get_subject_anchor( $run, $payload, $fallback = '' ) {
+		$subject = '';
+		if ( ! empty( $run['custom_subject'] ) && is_string( $run['custom_subject'] ) ) {
+			$subject = trim( $run['custom_subject'] );
+		}
+		if ( $subject === '' && ! empty( $payload['topic_payload']['title'] ) ) {
+			$subject = trim( (string) $payload['topic_payload']['title'] );
+		}
+		if ( $subject === '' && ! empty( $payload['brief']['title'] ) ) {
+			$subject = trim( (string) $payload['brief']['title'] );
+		}
+		if ( $subject === '' ) {
+			$subject = trim( (string) $fallback );
+		}
+		return $subject;
+	}
+
+	private static function get_post_research_step( $run, $payload ) {
+		return self::is_pipeline_v2_run( $run, $payload ) ? 'write_excerpt' : 'write_draft';
+	}
+
+	private static function get_post_prewrite_step( $run, $payload ) {
+		if ( ! self::is_pipeline_v2_run( $run, $payload ) ) {
+			return 'research_pack';
+		}
+		return self::is_news_mode_run( $payload ) ? 'source_pack' : 'research_pack';
+	}
+
+	private static function brief_has_unanchored_tldr_claims( $brief, $payload ) {
+		$tldr = isset( $brief['tldr_points'] ) && is_array( $brief['tldr_points'] ) ? implode( ' ', array_map( 'strval', $brief['tldr_points'] ) ) : '';
+		if ( $tldr === '' ) {
+			return false;
+		}
+		$has_deadline = (bool) preg_match( '/\b\d{1,3}\s*(ore?|zile|saptamani|săptămâni|luni|ani)\b/iu', $tldr );
+		if ( ! $has_deadline ) {
+			return false;
+		}
+		$research_sources = is_array( $payload['research_pack']['sources'] ?? null ) ? $payload['research_pack']['sources'] : [];
+		return empty( $research_sources );
+	}
+
+	private static function step_prewrite_gate( $run_id, $run ) {
+		$payload = self::get_run_payload( $run_id );
+		$brief = is_array( $payload['brief'] ?? null ) ? $payload['brief'] : [];
+		$category = (string) ( $payload['category'] ?? 'actualitate' );
+		$subject_anchor = self::get_subject_anchor( $run, $payload, (string) ( $brief['title'] ?? '' ) );
+		$title_guard_threshold = (float) Settings::get( 'pg_brief_title_similarity_threshold', PrewriteGateHelper::DEFAULT_TITLE_SIMILARITY_THRESHOLD );
+		$title_guard = PrewriteGateHelper::evaluate_title_guard(
+			(string) ( $brief['title'] ?? '' ),
+			$subject_anchor,
+			$title_guard_threshold
+		);
+		if ( ! empty( $title_guard['reject'] ) ) {
+			$brief['title'] = $subject_anchor;
+			$payload['brief'] = $brief;
+			$payload['brief_title_rejected'] = true;
+			$payload['title_source'] = 'candidate';
+			Logger::log( $run_id, 'prewrite_gate', 'brief_title_rejected similarity=' . (string) ( $title_guard['similarity'] ?? '0' ) . ' threshold=' . (string) $title_guard_threshold, 'warning' );
+		}
+		$anchor_keywords = PrewriteGateHelper::default_anchor_keywords( $subject_anchor, $category );
+		$focus = PrewriteGateHelper::evaluate_prewrite_focus( $brief, $subject_anchor, $category, $anchor_keywords );
+		$reasons = isset( $focus['reasons'] ) && is_array( $focus['reasons'] ) ? $focus['reasons'] : [];
+		if ( self::brief_has_unanchored_tldr_claims( $brief, $payload ) ) {
+			$reasons[] = 'PREWRITE_TLDR_UNANCHORED_DEADLINE: TL;DR include termene numerice fara research_pack.';
+		}
+		$gate_payload = [
+			'ok'              => empty( $reasons ),
+			'reasons'         => $reasons,
+			'off_topic_hits'  => $focus['off_topic_hits'] ?? [],
+			'keyword_matched' => $focus['keyword_matched'] ?? [],
+			'keyword_required'=> $focus['keyword_required'] ?? [],
+			'title_guard'     => $title_guard,
+		];
+		$payload['brief_title_guard'] = $title_guard;
+
+		$payload['gate_results'] = is_array( $payload['gate_results'] ?? null ) ? $payload['gate_results'] : [];
+		$payload['gate_results']['prewrite_gate'] = $gate_payload;
+		$attempts = (int) ( $payload['prewrite_gate']['attempts'] ?? 0 );
+		$payload['prewrite_gate'] = [ 'attempts' => $attempts ];
+
+		if ( empty( $reasons ) ) {
+			$payload['prewrite_gate']['passed_at'] = current_time( 'mysql' );
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'prewrite_gate' );
+			self::schedule_next( $run_id, self::get_post_prewrite_step( $run, $payload ) );
+			Logger::log( $run_id, 'prewrite_gate', 'PASS keyword_matched=' . count( (array) ( $focus['keyword_matched'] ?? [] ) ), 'info' );
+			return;
+		}
+
+		if ( $attempts < 1 ) {
+			$payload['prewrite_gate']['attempts'] = $attempts + 1;
+			$strict_prompt = "Return ONLY valid JSON editorial brief in Romanian for this subject.\n";
+			$strict_prompt .= "Subject: {$subject_anchor}\nCategory: {$category}\n";
+			$strict_prompt .= "STRICT RULES: keep topic anchored to subject title, no metaphors, no home-organization/cleaning analogies, no SPV references unless subject explicitly contains SPV.\n";
+			$strict_prompt .= "Do not introduce legal deadlines, numeric claims or named entities unless sourced in research.\n";
+			$strict_prompt .= "Provide keys: title, subtitle, angle, audience, format, structure_plan (3-6), tldr_points (3), keywords (3-5), hook_variants (3), image_query.\n";
+			$strict_prompt .= "Reasons to fix: " . implode( ' | ', $reasons ) . "\n";
+			$out = OpenAI::completion( [ [ 'role' => 'user', 'content' => $strict_prompt ] ], 'economy', 900 );
+			if ( empty( $out['error'] ) ) {
+				$tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
+				$tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
+				CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
+				self::record_token_usage( $run_id, 'prewrite_gate', $tokens_in, $tokens_out );
+				$json = self::parse_brief_json( (string) ( $out['content'] ?? '' ) );
+				if ( is_array( $json ) ) {
+					if ( ! empty( $json['structure_plan'] ) && empty( $json['outline'] ) ) {
+						$json['outline'] = $json['structure_plan'];
+					}
+					$word_max = (int) Settings::get( 'word_range_max', 1400 );
+					$payload['brief'] = self::ensure_brief_keys( $json, $subject_anchor, (string) ( $brief['format'] ?? 'guide' ), $word_max, [] );
+				}
+			}
+			self::set_run_payload( $run_id, $payload );
+			self::schedule_next( $run_id, 'prewrite_gate' );
+			Logger::log( $run_id, 'prewrite_gate', 'FAIL first pass; regenerated brief once and retrying.', 'warning' );
+			return;
+		}
+
+		$payload['qa'] = is_array( $payload['qa'] ?? null ) ? $payload['qa'] : [];
+		$payload['qa']['reasons'] = $reasons;
+		$payload['last_issues'] = array_map(
+			function( $r ) {
+				return [ 'type' => 'prewrite_gate', 'message' => (string) $r ];
+			},
+			$reasons
+		);
+		self::set_run_payload( $run_id, $payload );
+		$reason = 'prewrite_gate_failed; reasons=' . wp_json_encode( $reasons );
+		RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
+		Logger::log( $run_id, 'prewrite_gate', 'Terminal: needs_manual_review; ' . $reason, 'error' );
+	}
+
+	private static function step_write_excerpt( $run_id, $run ) {
+		$payload = self::get_run_payload( $run_id );
+		$payload['content_mode'] = self::get_content_mode_for_run( $payload );
+		$brief = is_array( $payload['brief'] ?? null ) ? $payload['brief'] : [];
+		$category = (string) ( $payload['category'] ?? 'actualitate' );
+		$subject_anchor = self::get_subject_anchor( $run, $payload, (string) ( $brief['title'] ?? '' ) );
+		$safe_mode = ! empty( $payload['safe_mode'] );
+		$content_mode = self::get_content_mode_for_run( $payload );
+		$model_key = $content_mode === 'news'
+			? self::normalize_model_key( (string) Settings::get( 'pg_news_model_polish', 'economy' ), 'economy' )
+			: 'premium';
+		$cost_rate = $model_key === 'premium' ? 0.01 : 0.001;
+		$title = (string) ( $brief['title'] ?? $subject_anchor );
+		$outline = is_array( $brief['outline'] ?? null ) ? $brief['outline'] : ( is_array( $brief['structure_plan'] ?? null ) ? $brief['structure_plan'] : [] );
+		if ( empty( $outline ) ) {
+			$outline = [ 'Context', 'Ce verifici', 'Ce NU afirmam', 'Concluzie' ];
+		}
+
+		$mode = self::get_content_mode_for_run( $payload );
+		$model_key = self::normalize_model_key( (string) Settings::get( 'pg_news_model_write', 'economy' ), 'economy' );
+		$prompt = "Scrie un excerpt HTML in romana (200-350 cuvinte) pentru articol.\n";
+		$prompt .= "Titlu obligatoriu: {$title}\nSubiect-ancora: {$subject_anchor}\nCategorie: {$category}\n";
+		$prompt .= "Pastreaza focus pe outline: " . implode( ' | ', $outline ) . "\n";
+		$prompt .= "Obligatoriu include blocuri marcate exact: <!--PG:TLDR-->, <!--PG:LIMITATIONS-->, <!--PG:MICRO-->.\n";
+		$prompt .= "Include liste scurte: 'Ce afirmam' si 'Ce NU afirmam'.\n";
+		if ( $mode === 'news' ) {
+			$fact_pack = is_array( $payload['fact_pack'] ?? null ) ? $payload['fact_pack'] : [];
+			$sources = is_array( $payload['source_pack']['sources'] ?? null ) ? $payload['source_pack']['sources'] : [];
+			$facts = array_slice( (array) ( $fact_pack['bullet_facts'] ?? [] ), 0, 8 );
+			$unknowns = array_slice( (array) ( $fact_pack['unknowns'] ?? [] ), 0, 5 );
+			$source_list = [];
+			foreach ( $sources as $idx => $source ) {
+				$source_list[] = '[' . ( $idx + 1 ) . '] ' . (string) ( $source['url'] ?? '' );
+			}
+			$prompt .= "MODE=news: excerpt factual, neutru, fara metafore, fara analogii casnice.\n";
+			$prompt .= "Foloseste DOAR aceste fapte (fara inventii): " . wp_json_encode( $facts ) . "\n";
+			$prompt .= "Necunoscute de mentionat explicit: " . wp_json_encode( $unknowns ) . "\n";
+			$prompt .= "Surse disponibile: " . implode( ' | ', $source_list ) . "\n";
+			$prompt .= "Nu copia fraze lungi din sursa; rescrie original, in altă ordine.\n";
+			$prompt .= "Nu introduce termene/cifre noi fata de facte.\n";
+		} else {
+			$prompt .= "Fara metafore, fara derapaj de domeniu, fara analogii de organizare casa.\n";
+		}
+		if ( $safe_mode ) {
+			$prompt .= "SAFE MODE: interzis claims numerice, termene legale, exemple concrete cu entitati numite, SPV, insider claims. Foloseste formule generale prudente.\n";
+		}
+		$prompt .= "Returneaza DOAR HTML complet in <article class=\"pg-article\"> ... </article>.\n";
+
+		Logger::log( $run_id, 'write_excerpt', 'start model=' . $model_key . ' mode=' . $mode . ' safe_mode=' . ( $safe_mode ? 'yes' : 'no' ), 'info' );
+		$out = OpenAI::completion( [ [ 'role' => 'user', 'content' => $prompt ] ], $model_key, 1800, 120, [ 'run_id' => $run_id, 'step' => 'write_excerpt' ] );
+		if ( ! empty( $out['error'] ) ) {
+			throw new \Exception( 'write_excerpt error: ' . $out['error'] );
+		}
+		$tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
+		$tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
+		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, $model_key === 'premium' ? 0.01 : 0.001 );
+		self::record_token_usage( $run_id, 'write_excerpt', $tokens_in, $tokens_out );
+		$excerpt = self::strip_code_block_wrapper( (string) ( $out['content'] ?? '' ) );
+		$ensured = SectionMarkerHelper::ensure_markers( $excerpt, $category, true );
+		$excerpt = (string) ( $ensured['html'] ?? $excerpt );
+		$payload['excerpt_html'] = self::utf8_clean( $excerpt );
+		$payload['excerpt_markers_added'] = $ensured['added'] ?? [];
+		self::set_run_payload( $run_id, $payload );
+		self::mark_step_done( $run_id, 'write_excerpt' );
+		self::schedule_next( $run_id, 'excerpt_gate' );
+		Logger::log( $run_id, 'write_excerpt', 'end tokens_in=' . $tokens_in . ' tokens_out=' . $tokens_out . ' output_chars=' . strlen( $excerpt ), 'info' );
+	}
+
+	private static function evaluate_excerpt_value_rubric( $plain_excerpt, $category, $subject_anchor ) {
+		$plain_excerpt = mb_strtolower( (string) $plain_excerpt );
+		$subject_anchor = mb_strtolower( (string) $subject_anchor );
+		$is_energy = ( $category === 'economie' && ( strpos( $subject_anchor, 'energie' ) !== false || strpos( $subject_anchor, 'kwh' ) !== false ) );
+		if ( ! $is_energy ) {
+			return [ 'ok' => true, 'missing' => [] ];
+		}
+		$must = [ 'pret', 'tarif', 'contract', 'furnizor', 'durata', 'reziliere', 'fix', 'variabil' ];
+		$matched = [];
+		foreach ( $must as $token ) {
+			if ( strpos( $plain_excerpt, $token ) !== false ) {
+				$matched[] = $token;
+			}
+		}
+		$ok = count( $matched ) >= 3;
+		return [ 'ok' => $ok, 'missing' => array_values( array_diff( $must, $matched ) ), 'matched' => $matched ];
+	}
+
+	private static function step_excerpt_gate( $run_id, $run ) {
+		$payload = self::get_run_payload( $run_id );
+		$excerpt = (string) ( $payload['excerpt_html'] ?? '' );
+		if ( trim( $excerpt ) === '' ) {
+			throw new \Exception( 'Missing excerpt_html for excerpt_gate.' );
+		}
+		$brief = is_array( $payload['brief'] ?? null ) ? $payload['brief'] : [];
+		$category = (string) ( $payload['category'] ?? 'actualitate' );
+		$subject_anchor = self::get_subject_anchor( $run, $payload, (string) ( $brief['title'] ?? '' ) );
+		$safe_mode = ! empty( $payload['safe_mode'] );
+		$plain_excerpt = html_entity_decode( strip_tags( $excerpt ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+
+		$issues = [];
+		$anchor_keywords = PrewriteGateHelper::default_anchor_keywords( $subject_anchor, $category );
+		$offtopic_hits = PrewriteGateHelper::detect_off_topic_hits( $plain_excerpt, $category );
+		if ( ! empty( $offtopic_hits ) ) {
+			$issues[] = [ 'type' => 'excerpt', 'code' => 'EXCERPT_OFFTOPIC', 'message' => 'Off-topic tokens detected: ' . implode( ', ', $offtopic_hits ) ];
+		}
+		$coverage = PrewriteGateHelper::keyword_coverage( $plain_excerpt, $anchor_keywords );
+		$min_cov = count( $coverage['required'] ) >= 4 ? 2 : 1;
+		if ( count( $coverage['matched'] ) < $min_cov ) {
+			$issues[] = [ 'type' => 'excerpt', 'code' => 'EXCERPT_KEYWORD_COVERAGE_LOW', 'message' => 'Keyword coverage too low in excerpt.' ];
+		}
+
+		foreach ( [ 'TLDR', 'LIMITATIONS', 'MICRO' ] as $marker_name ) {
+			$block = SectionMarkerHelper::extract_marked_block( $excerpt, $marker_name );
+			if ( empty( $block['found'] ) ) {
+				$issues[] = [ 'type' => 'excerpt', 'code' => 'EXCERPT_MARKER_MISSING', 'message' => 'Missing marker block: ' . $marker_name ];
+			}
+		}
+
+		$research_pack = is_array( $payload['research_pack'] ?? null ) ? $payload['research_pack'] : [];
+		$specific_claims = ValueGateHelper::validate_specific_claims( $excerpt, $research_pack );
+		if ( empty( $specific_claims['ok'] ) ) {
+			foreach ( (array) ( $specific_claims['issues'] ?? [] ) as $issue ) {
+				$issues[] = [
+					'type'      => 'excerpt',
+					'validator' => 'specific_claims',
+					'code'      => (string) ( $issue['code'] ?? 'SPECIFIC_CLAIMS_UNANCHORED' ),
+					'message'   => (string) ( $issue['message'] ?? 'Specific claims issue' ),
+					'match'     => (string) ( $issue['match'] ?? '' ),
+				];
+			}
+		}
+
+		if ( $safe_mode ) {
+			$safe_mode_claims = PrewriteGateHelper::detect_safe_mode_claims( $plain_excerpt );
+			foreach ( $safe_mode_claims as $claim ) {
+				$issues[] = [
+					'type'    => 'excerpt',
+					'code'    => (string) ( $claim['code'] ?? 'SAFE_MODE_CLAIM' ),
+					'message' => (string) ( $claim['code'] ?? 'SAFE_MODE_CLAIM' ) . ': excerpt contains forbidden claim in safe_mode.',
+					'match'   => (string) ( $claim['match'] ?? '' ),
+				];
+			}
+		}
+
+		$value_rubric = self::evaluate_excerpt_value_rubric( $plain_excerpt, $category, $subject_anchor );
+		if ( empty( $value_rubric['ok'] ) ) {
+			$issues[] = [ 'type' => 'excerpt', 'code' => 'EXCERPT_VALUE_RUBRIC_MISSING', 'message' => 'Value rubric missing items: ' . implode( ', ', array_slice( (array) $value_rubric['missing'], 0, 5 ) ) ];
+		}
+
+		$content_integrity = ValueGateHelper::validate_content_integrity( $excerpt );
+		if ( empty( $content_integrity['ok'] ) ) {
+			foreach ( (array) ( $content_integrity['issues'] ?? [] ) as $issue ) {
+				$issues[] = [
+					'type'      => 'excerpt',
+					'validator' => 'content_integrity',
+					'code'      => (string) ( $issue['code'] ?? 'CONTENT_INTEGRITY_FAIL' ),
+					'message'   => (string) ( $issue['message'] ?? 'Content integrity issue' ),
+				];
+			}
+		}
+
+		$payload['gate_results'] = is_array( $payload['gate_results'] ?? null ) ? $payload['gate_results'] : [];
+		$payload['gate_results']['excerpt_gate'] = [
+			'ok'             => empty( $issues ),
+			'issues'         => $issues,
+			'off_topic_hits' => $offtopic_hits,
+			'keywords'       => $coverage,
+			'value_rubric'   => $value_rubric,
+		];
+
+		if ( empty( $issues ) ) {
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'excerpt_gate' );
+			self::schedule_next( $run_id, 'expand_draft' );
+			Logger::log( $run_id, 'excerpt_gate', 'PASS', 'info' );
+			return;
+		}
+
+		$attempts = (int) ( $payload['excerpt_gate_attempts'] ?? 0 ) + 1;
+		$payload['excerpt_gate_attempts'] = $attempts;
+		$payload['qa_issues'] = $issues;
+		$payload['fix_target'] = 'excerpt';
+		self::set_run_payload( $run_id, $payload );
+		if ( $attempts >= 2 ) {
+			$reason = 'excerpt_gate_max_retries_exceeded; failure_codes=' . implode( ',', array_values( array_unique( array_map( function( $i ) { return (string) ( $i['code'] ?? '' ); }, $issues ) ) ) );
+			RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
+			Logger::log( $run_id, 'excerpt_gate', 'Terminal: needs_manual_review; ' . $reason, 'error' );
+			return;
+		}
+		self::schedule_next( $run_id, 'edit_fix' );
+		Logger::log( $run_id, 'excerpt_gate', 'FAIL attempt=' . $attempts . '/2 issues=' . count( $issues ), 'warning' );
+	}
+
+	private static function step_expand_draft( $run_id, $run ) {
+		$payload = self::get_run_payload( $run_id );
+		$payload['content_mode'] = self::get_content_mode_for_run( $payload );
+		$excerpt = (string) ( $payload['excerpt_html'] ?? '' );
+		if ( trim( $excerpt ) === '' ) {
+			throw new \Exception( 'Missing excerpt_html for expand_draft.' );
+		}
+		$brief = is_array( $payload['brief'] ?? null ) ? $payload['brief'] : [];
+		$category = (string) ( $payload['category'] ?? 'actualitate' );
+		$subject_anchor = self::get_subject_anchor( $run, $payload, (string) ( $brief['title'] ?? '' ) );
+		$word_min = (int) Settings::get( 'word_range_min', 900 );
+		$word_max = (int) Settings::get( 'word_range_max', 1400 );
+		$safe_mode = ! empty( $payload['safe_mode'] );
+		$mode = self::get_content_mode_for_run( $payload );
+		if ( $mode === 'news' ) {
+			list( $word_min, $word_max ) = self::get_news_word_bounds();
+		}
+		$model_key = $mode === 'news'
+			? self::normalize_model_key( (string) Settings::get( 'pg_news_model_write', 'economy' ), 'economy' )
+			: 'premium';
+
+		$prompt = "Extinde excerptul de mai jos intr-un articol complet HTML in romana ({$word_min}-{$word_max} cuvinte).\n";
+		$prompt .= "Subiect ancora: {$subject_anchor}\nCategorie: {$category}\n";
+		$prompt .= "Pastreaza structura si markerii <!--PG:TLDR-->, <!--PG:LIMITATIONS-->, <!--PG:MICRO-->.\n";
+		$prompt .= "Nu schimba topicul, nu adauga domenii parazite.\n";
+		if ( $mode === 'news' ) {
+			$fact_pack = is_array( $payload['fact_pack'] ?? null ) ? $payload['fact_pack'] : [];
+			$sources = is_array( $payload['source_pack']['sources'] ?? null ) ? $payload['source_pack']['sources'] : [];
+			$source_lines = [];
+			foreach ( $sources as $idx => $source ) {
+				$source_lines[] = ( $idx + 1 ) . ') ' . (string) ( $source['url'] ?? '' );
+			}
+			$prompt .= "MODE=news factual: NU inventa fapte/cifre/date/citate.\n";
+			$prompt .= "Foloseste strict fact_pack: " . wp_json_encode( $fact_pack ) . "\n";
+			$prompt .= "Structura obligatorie (H2): Lead | Ce spun sursele | Context | Ce nu e clar inca | Surse.\n";
+			$prompt .= "In sectiunea Surse include lista explicita cu linkuri:\n" . implode( "\n", $source_lines ) . "\n";
+			$prompt .= "Evita plagiatul: nu copia fraze lungi, nu pastra structura sursei 1:1; rescrie original.\n";
+		}
+		if ( $safe_mode ) {
+			$prompt .= "SAFE MODE: fara claims numerice/legal/termene, fara SPV, fara entitati numite neancorate. Foloseste formulari generale prudente.\n";
+		}
+		$prompt .= "Returneaza DOAR HTML in <article class=\"pg-article\">...</article>.\n\n---\n\n{$excerpt}";
+
+		Logger::log( $run_id, 'expand_draft', 'start model=' . $model_key . ' mode=' . $mode . ' safe_mode=' . ( $safe_mode ? 'yes' : 'no' ), 'info' );
+		$out = OpenAI::completion( [ [ 'role' => 'user', 'content' => $prompt ] ], $model_key, 2600, 200, [ 'run_id' => $run_id, 'step' => 'expand_draft' ] );
+		if ( ! empty( $out['error'] ) ) {
+			throw new \Exception( 'expand_draft error: ' . $out['error'] );
+		}
+		$tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
+		$tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
+		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, $model_key === 'premium' ? 0.01 : 0.001 );
+		self::record_token_usage( $run_id, 'expand_draft', $tokens_in, $tokens_out );
+
+		$content = self::strip_code_block_wrapper( (string) ( $out['content'] ?? '' ) );
+		$ensured = SectionMarkerHelper::ensure_markers( $content, $category, true );
+		$content = (string) ( $ensured['html'] ?? $content );
+		if ( $mode === 'news' ) {
+			$content = self::ensure_news_sources_section( $content, (array) ( $payload['source_pack']['sources'] ?? [] ) );
+		}
+		if ( (bool) Settings::get( 'enable_dom_postprocess', true ) ) {
+			$content = self::normalize_html_contract( $content, [ 'brief' => $brief, 'category' => $category, 'section_set' => $payload['section_set'] ?? [], 'risk_flags' => $payload['risk_flags'] ?? [] ] );
+		}
+		$payload['content'] = self::utf8_clean( $content );
+		$payload['title'] = self::utf8_clean( (string) ( $brief['title'] ?? $subject_anchor ) );
+		self::set_run_payload( $run_id, $payload );
+		self::mark_step_done( $run_id, 'expand_draft' );
+		self::schedule_next( $run_id, 'value_precheck' );
+		Logger::log( $run_id, 'expand_draft', 'end tokens_in=' . $tokens_in . ' tokens_out=' . $tokens_out . ' output_chars=' . strlen( $content ), 'info' );
+	}
+
+	private static function step_value_precheck( $run_id, $run ) {
+		$payload = self::get_run_payload( $run_id );
+		$content_html = (string) ( $payload['content'] ?? '' );
+		if ( trim( $content_html ) === '' ) {
+			throw new \Exception( 'Missing content for value_precheck.' );
+		}
+		$plain_text = html_entity_decode( strip_tags( $content_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$category = (string) ( $payload['category'] ?? 'actualitate' );
+		$issues = self::validate_style_and_structure( $content_html, $plain_text, $category );
+		$payload['gate_results'] = is_array( $payload['gate_results'] ?? null ) ? $payload['gate_results'] : [];
+		$payload['gate_results']['value_precheck'] = [
+			'ok'     => empty( $issues ),
+			'issues' => $issues,
+		];
+		if ( ! empty( $issues ) ) {
+			$payload['qa_issues'] = array_map(
+				function( $issue ) {
+					return [
+						'type'    => 'value_precheck',
+						'code'    => (string) ( $issue['type'] ?? 'VALUE_PRECHECK_FAIL' ),
+						'message' => (string) ( $issue['message'] ?? 'Precheck failure' ),
+					];
+				},
+				$issues
+			);
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'value_precheck' );
+			self::schedule_next( $run_id, 'edit_fix' );
+			Logger::log( $run_id, 'value_precheck', 'FAIL issues=' . implode( '; ', array_map( function( $i ) { return (string) ( $i['message'] ?? '' ); }, $issues ) ), 'warning' );
+			return;
+		}
+		$mode = self::get_content_mode_for_run( $payload );
+		if ( $mode === 'news' ) {
+			$payload = self::maybe_apply_news_polish( $run_id, $payload, $content_html, $plain_text );
+		}
+		self::set_run_payload( $run_id, $payload );
+		self::mark_step_done( $run_id, 'value_precheck' );
+		if ( $mode === 'news' ) {
+			self::schedule_next( $run_id, 'value_gate' );
+		} elseif ( self::is_pipeline_v2_run( $run, $payload ) && self::is_edit_pass_enabled_for_run( $payload ) ) {
+			self::schedule_next( $run_id, 'edit_pass' );
+		} else {
+			self::schedule_next( $run_id, 'value_gate' );
+		}
+		Logger::log( $run_id, 'value_precheck', 'PASS', 'info' );
+	}
+
+	private static function detect_cheap_grammar_issues( $html, $plain_text ) {
+		$issues = [];
+		$html = (string) $html;
+		$plain_text = (string) $plain_text;
+		if ( strpos( $html, '�' ) !== false || strpos( $plain_text, '�' ) !== false ) {
+			$issues[] = 'replacement_char';
+		}
+		if ( preg_match( '/\.\./', $plain_text ) ) {
+			$issues[] = 'double_dot';
+		}
+		if ( preg_match( '/\s{2,}/', $plain_text ) ) {
+			$issues[] = 'double_space';
+		}
+		$long_sentences = 0;
+		$sentences = preg_split( '/(?<=[\.\!\?])\s+/u', $plain_text );
+		if ( is_array( $sentences ) ) {
+			foreach ( $sentences as $sentence ) {
+				$wc = str_word_count( (string) $sentence );
+				if ( $wc >= 40 ) {
+					$long_sentences++;
+				}
+			}
+		}
+		if ( $long_sentences >= 3 ) {
+			$issues[] = 'too_many_long_sentences';
+		}
+		return array_values( array_unique( $issues ) );
+	}
+
+	private static function maybe_apply_news_polish( $run_id, $payload, $content_html, $plain_text ) {
+		$issues = self::detect_cheap_grammar_issues( $content_html, $plain_text );
+		if ( empty( $issues ) ) {
+			return $payload;
+		}
+		$model_key = self::normalize_model_key( (string) Settings::get( 'pg_news_model_polish', 'economy' ), 'economy' );
+		$prompt = "Corecteaza DOAR gramatica, diacriticele, punctuatia si claritatea in acest HTML romanesc.\n";
+		$prompt .= "Reguli stricte: nu adauga fapte noi, nu schimba sensul, nu schimba structura sectiunilor, nu elimina sectiunea Surse.\n";
+		$prompt .= "Pastreaza lungimea aproximativ similara.\n";
+		$prompt .= "Output: doar HTML complet.\n\n---\n\n" . (string) $content_html;
+		$out = OpenAI::completion( [ [ 'role' => 'user', 'content' => $prompt ] ], $model_key, 1400, 90, [ 'run_id' => $run_id, 'step' => 'value_precheck_polish' ] );
+		if ( ! empty( $out['error'] ) ) {
+			Logger::log( $run_id, 'value_precheck', 'news_polish skipped due to error=' . $out['error'], 'warning' );
+			return $payload;
+		}
+		$tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
+		$tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
+		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, $model_key === 'premium' ? 0.01 : 0.001 );
+		self::record_token_usage( $run_id, 'value_precheck_polish', $tokens_in, $tokens_out );
+		$clean = self::strip_code_block_wrapper( (string) ( $out['content'] ?? '' ) );
+		$payload['content'] = self::utf8_clean( $clean );
+		$payload['news_polish'] = [
+			'issues'     => $issues,
+			'model'      => $model_key,
+			'tokens_in'  => $tokens_in,
+			'tokens_out' => $tokens_out,
+		];
+		Logger::log( $run_id, 'value_precheck', 'news_polish applied model=' . $model_key . ' issues=' . implode( ',', $issues ), 'info' );
+		return $payload;
+	}
+
+	private static function build_news_sources_list_html( array $sources ) {
+		$items = [];
+		foreach ( $sources as $source ) {
+			$url = trim( (string) ( $source['url'] ?? '' ) );
+			if ( $url === '' ) {
+				continue;
+			}
+			$title = trim( (string) ( $source['title'] ?? '' ) );
+			if ( $title === '' ) {
+				$title = $url;
+			}
+			$items[] = '<li><a href="' . esc_url( $url ) . '" rel="nofollow noopener" target="_blank">' . esc_html( $title ) . '</a></li>';
+		}
+		if ( empty( $items ) ) {
+			return '';
+		}
+		return "<h2>Surse</h2>\n<ul>\n" . implode( "\n", $items ) . "\n</ul>";
+	}
+
+	private static function ensure_news_sources_section( $html, array $sources ) {
+		$html = is_string( $html ) ? $html : '';
+		if ( trim( $html ) === '' ) {
+			return $html;
+		}
+		$sources_block = self::build_news_sources_list_html( $sources );
+		if ( $sources_block === '' ) {
+			return $html;
+		}
+		if ( preg_match( '/<h[2-3][^>]*>\s*Surse\s*<\/h[2-3]>/iu', $html ) ) {
+			if ( preg_match( '/<a\s+[^>]*href=/iu', $html ) ) {
+				return $html;
+			}
+		}
+		if ( stripos( $html, '</article>' ) !== false ) {
+			return preg_replace( '/<\/article>/i', "\n" . $sources_block . "\n</article>", $html, 1 );
+		}
+		return rtrim( $html ) . "\n\n" . $sources_block . "\n";
+	}
+
+	private static function step_source_pack( $run_id, $run ) {
+		$payload = self::get_run_payload( $run_id );
+		$payload['content_mode'] = self::get_content_mode_for_run( $payload );
+		if ( ! self::is_news_mode_run( $payload ) ) {
+			$payload['source_pack'] = [
+				'sources' => [],
+				'stats'   => [ 'cache_hits' => 0, 'cache_miss' => 0, 'extracted_chars_total' => 0, 'sources_used' => 0 ],
+				'errors'  => [],
+			];
+			$payload['source_pack_ok'] = false;
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'source_pack' );
+			self::schedule_next( $run_id, 'fact_pack' );
+			Logger::log( $run_id, 'source_pack', 'skipped (content_mode=evergreen)', 'info' );
+			return;
+		}
+
+		$pack = SourcePack::build_for_run( $run_id, $payload );
+		$payload['source_pack'] = [
+			'sources' => (array) ( $pack['sources'] ?? [] ),
+			'stats'   => (array) ( $pack['stats'] ?? [] ),
+			'errors'  => (array) ( $pack['errors'] ?? [] ),
+		];
+		$payload['source_pack_ok'] = ! empty( $pack['ok'] );
+		$payload['source_pack_stats'] = (array) ( $pack['stats'] ?? [] );
+		$payload['source_pack_errors'] = (array) ( $pack['errors'] ?? [] );
+		self::set_run_payload( $run_id, $payload );
+
+		$require_sources = (bool) Settings::get( 'pg_news_require_sources', true );
+		if ( empty( $pack['ok'] ) && $require_sources ) {
+			$reason = 'source_pack_missing_sources; errors=' . wp_json_encode( $payload['source_pack_errors'] );
+			RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
+			Logger::log( $run_id, 'source_pack', 'Terminal: needs_manual_review; ' . $reason, 'error' );
+			return;
+		}
+		if ( empty( $pack['ok'] ) ) {
+			$payload['safe_mode'] = true;
+			$payload['safe_mode_reason'] = 'source_pack_missing_sources';
+			self::set_run_payload( $run_id, $payload );
+		}
+
+		self::mark_step_done( $run_id, 'source_pack' );
+		self::schedule_next( $run_id, 'fact_pack' );
+		Logger::log( $run_id, 'source_pack', 'done sources_used=' . (int) ( $payload['source_pack_stats']['sources_used'] ?? 0 ), 'info' );
+	}
+
+	private static function step_fact_pack( $run_id, $run ) {
+		$payload = self::get_run_payload( $run_id );
+		$payload['content_mode'] = self::get_content_mode_for_run( $payload );
+		if ( ! self::is_news_mode_run( $payload ) ) {
+			$payload['fact_pack'] = [];
+			$payload['fact_pack_stats'] = [ 'facts' => 0, 'numbers' => 0, 'unknowns' => 0 ];
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'fact_pack' );
+			self::schedule_next( $run_id, 'research_pack' );
+			Logger::log( $run_id, 'fact_pack', 'skipped (content_mode=evergreen)', 'info' );
+			return;
+		}
+
+		$sources = is_array( $payload['source_pack']['sources'] ?? null ) ? $payload['source_pack']['sources'] : [];
+		$require_sources = (bool) Settings::get( 'pg_news_require_sources', true );
+		if ( empty( $sources ) && $require_sources ) {
+			$reason = 'fact_pack_missing_sources';
+			RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
+			Logger::log( $run_id, 'fact_pack', 'Terminal: needs_manual_review; ' . $reason, 'error' );
+			return;
+		}
+
+		$fact_result = FactPack::build( [ 'sources' => $sources ], true );
+		$usage = (array) ( $fact_result['usage'] ?? [] );
+		$tokens_in = (int) ( $usage['prompt_tokens'] ?? 0 );
+		$tokens_out = (int) ( $usage['completion_tokens'] ?? 0 );
+		if ( $tokens_in > 0 || $tokens_out > 0 ) {
+			CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
+			self::record_token_usage( $run_id, 'fact_pack', $tokens_in, $tokens_out );
+		}
+
+		$fact_pack = is_array( $fact_result['fact_pack'] ?? null ) ? $fact_result['fact_pack'] : [];
+		$payload['fact_pack'] = $fact_pack;
+		$payload['fact_pack_issues'] = (array) ( $fact_result['issues'] ?? [] );
+		$payload['fact_pack_stats'] = [
+			'facts'    => count( (array) ( $fact_pack['bullet_facts'] ?? [] ) ),
+			'numbers'  => count( (array) ( $fact_pack['numbers'] ?? [] ) ),
+			'unknowns' => count( (array) ( $fact_pack['unknowns'] ?? [] ) ),
+		];
+
+		if ( empty( $fact_result['ok'] ) ) {
+			self::set_run_payload( $run_id, $payload );
+			$reason = 'fact_pack_invalid; issues=' . wp_json_encode( $payload['fact_pack_issues'] );
+			RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
+			Logger::log( $run_id, 'fact_pack', 'Terminal: needs_manual_review; ' . $reason, 'error' );
+			return;
+		}
+
+		$payload['research_pack'] = [
+			'sources'                   => array_map(
+				function( $s ) {
+					return [
+						'title' => (string) ( $s['title'] ?? '' ),
+						'url'   => (string) ( $s['url'] ?? '' ),
+					];
+				},
+				$sources
+			),
+			'key_facts'                 => array_map(
+				function( $f ) {
+					if ( is_array( $f ) ) {
+						return (string) ( $f['fact'] ?? '' );
+					}
+					return (string) $f;
+				},
+				(array) ( $fact_pack['bullet_facts'] ?? [] )
+			),
+			'do_dont'                   => [ 'do' => [], 'dont' => [] ],
+			'suggested_micro_scenarios' => [],
+			'risky_claim_notes'         => (array) ( $fact_pack['safe_phrasing_rules'] ?? [] ),
+		];
+		$payload['research_pack_status'] = 'from_fact_pack';
+		$payload['no_citations'] = false;
+		$payload['safe_mode'] = false;
+		$payload['safe_mode_reason'] = '';
+		self::set_run_payload( $run_id, $payload );
+		self::mark_step_done( $run_id, 'fact_pack' );
+		self::schedule_next( $run_id, 'research_pack' );
+		Logger::log(
+			$run_id,
+			'fact_pack',
+			'done facts=' . (int) $payload['fact_pack_stats']['facts'] . ' numbers=' . (int) $payload['fact_pack_stats']['numbers'] . ' unknowns=' . (int) $payload['fact_pack_stats']['unknowns'],
+			'info'
+		);
+	}
+
 	private static function step_research_pack( $run_id, $run ) {
 		$timer = self::start_timer();
 		$payload = self::get_run_payload( $run_id );
+		$payload['content_mode'] = self::get_content_mode_for_run( $payload );
+		if ( self::is_news_mode_run( $payload ) ) {
+			if ( empty( $payload['research_pack'] ) && ! empty( $payload['source_pack']['sources'] ) ) {
+				$payload['research_pack'] = [
+					'sources' => array_map(
+						function( $s ) {
+							return [ 'title' => (string) ( $s['title'] ?? '' ), 'url' => (string) ( $s['url'] ?? '' ) ];
+						},
+						(array) ( $payload['source_pack']['sources'] ?? [] )
+					),
+					'key_facts' => array_map(
+						function( $f ) {
+							return is_array( $f ) ? (string) ( $f['fact'] ?? '' ) : (string) $f;
+						},
+						(array) ( $payload['fact_pack']['bullet_facts'] ?? [] )
+					),
+					'do_dont' => [ 'do' => [], 'dont' => [] ],
+					'suggested_micro_scenarios' => [],
+					'risky_claim_notes' => [],
+				];
+			}
+			$payload['research_pack_status'] = 'skipped_news_mode';
+			if ( empty( $payload['research_pack']['sources'] ) ) {
+				$payload['no_citations'] = true;
+				$payload['safe_mode'] = true;
+				$payload['safe_mode_reason'] = 'news_mode_without_sources';
+			}
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'research_pack' );
+			self::schedule_next( $run_id, self::get_post_research_step( $run, $payload ) );
+			Logger::log( $run_id, 'research_pack', 'skipped web_search (news mode uses source_pack/fact_pack)', 'info' );
+			return;
+		}
+		$category = (string) ( $payload['category'] ?? 'actualitate' );
+		$force_categories = Settings::get( 'pg_force_research_categories', [ 'actualitate', 'economie' ] );
+		$force_categories = is_array( $force_categories ) ? array_map( 'strval', $force_categories ) : [];
 		$enable = (bool) Settings::get( 'enable_research_pack', true );
+		if ( ! empty( $force_categories ) && in_array( $category, $force_categories, true ) && OpenAI::has_key() ) {
+			$enable = true;
+		}
 		if ( self::is_research_pack_circuit_open() ) {
 			$enable = false;
 			Logger::log( $run_id, 'research_pack', 'circuit_breaker=open', 'warning' );
@@ -2047,9 +3014,11 @@ final class Steps {
 			$payload['research_pack'] = $empty_pack;
 			$payload['no_citations']  = true;
 			$payload['research_pack_status'] = 'failed';
+			$payload['safe_mode'] = true;
+			$payload['safe_mode_reason'] = 'research_pack_disabled_or_breaker_open';
 			self::set_run_payload( $run_id, $payload );
 			self::mark_step_done( $run_id, 'research_pack' );
-			self::schedule_next( $run_id, 'write_draft' );
+			self::schedule_next( $run_id, self::get_post_research_step( $run, $payload ) );
 			Logger::log( $run_id, 'research_pack', 'skipped (enable_research_pack=false)', 'info' );
 			self::record_research_pack_result( false );
 			return;
@@ -2080,9 +3049,11 @@ final class Steps {
 			$payload['research_pack'] = $empty_pack;
 			$payload['no_citations']  = true;
 			$payload['research_pack_status'] = 'failed';
+			$payload['safe_mode'] = true;
+			$payload['safe_mode_reason'] = 'openai_key_missing';
 			self::set_run_payload( $run_id, $payload );
 			self::mark_step_done( $run_id, 'research_pack' );
-			self::schedule_next( $run_id, 'write_draft' );
+			self::schedule_next( $run_id, self::get_post_research_step( $run, $payload ) );
 			Logger::log( $run_id, 'research_pack', 'skipped (OpenAI key missing)', 'info' );
 			self::record_research_pack_result( false );
 			return;
@@ -2135,12 +3106,20 @@ final class Steps {
 			$payload['research_pack'] = $empty_pack;
 			$payload['no_citations']  = true;
 			$payload['research_pack_status'] = 'failed';
+			$payload['safe_mode'] = true;
+			$payload['safe_mode_reason'] = 'research_pack_error';
 			self::set_run_payload( $run_id, $payload );
 			self::mark_step_done( $run_id, 'research_pack' );
-			self::schedule_next( $run_id, 'write_draft' );
+			self::schedule_next( $run_id, self::get_post_research_step( $run, $payload ) );
 			Logger::log( $run_id, 'research_pack', 'json_valid=no sources_count=0 (OpenAI error); continuing with no_citations', 'warning' );
 			self::record_research_pack_result( false );
 			return;
+		}
+		$rp_tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
+		$rp_tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
+		if ( $rp_tokens_in > 0 || $rp_tokens_out > 0 ) {
+			CostMeter::record_cost( $run_id, $rp_tokens_in, $rp_tokens_out, 0.001 );
+			self::record_token_usage( $run_id, 'research_pack', $rp_tokens_in, $rp_tokens_out );
 		}
 
 		$json = self::parse_research_pack_json( $out['content'] );
@@ -2150,9 +3129,13 @@ final class Steps {
 			$pack = $empty_pack;
 			$payload['no_citations'] = true;
 			$payload['research_pack_status'] = 'failed';
+			$payload['safe_mode'] = true;
+			$payload['safe_mode_reason'] = 'research_pack_invalid_json';
 			self::record_research_pack_result( false );
 		} else {
 			$payload['research_pack_status'] = 'ok';
+			$payload['safe_mode'] = false;
+			$payload['safe_mode_reason'] = '';
 			self::record_research_pack_result( true );
 		}
 		if ( empty( $pack['do_dont'] ) || ! is_array( $pack['do_dont'] ) ) {
@@ -2202,10 +3185,15 @@ final class Steps {
 		$payload['research_pack'] = $pack;
 		if ( ! empty( $pack['sources'] ) ) {
 			$payload['no_citations'] = false;
+			$payload['safe_mode'] = false;
+			$payload['safe_mode_reason'] = '';
+		} else {
+			$payload['safe_mode'] = true;
+			$payload['safe_mode_reason'] = 'research_pack_no_sources';
 		}
 		self::set_run_payload( $run_id, $payload );
 		self::mark_step_done( $run_id, 'research_pack' );
-		self::schedule_next( $run_id, 'write_draft' );
+		self::schedule_next( $run_id, self::get_post_research_step( $run, $payload ) );
 		$sources_count = is_array( $pack['sources'] ) ? count( $pack['sources'] ) : 0;
 		$key_facts_count = is_array( $pack['key_facts'] ) ? count( $pack['key_facts'] ) : 0;
 		Logger::log( $run_id, 'research_pack', 'json_valid=' . ( $json_valid ? 'yes' : 'no' ) . ' sources_count=' . $sources_count . ' key_facts_count=' . $key_facts_count, $json_valid ? 'info' : 'warning' );
@@ -2570,6 +3558,7 @@ final class Steps {
 		$optional_modules = $payload['optional_modules'] ?? $brief['optional_modules'] ?? [ 'tldr' ];
 		$component_budget = (int) ( $payload['component_budget'] ?? $brief['component_budget'] ?? 2 );
 		$no_citations = ! empty( $payload['no_citations'] );
+		$safe_mode = ! empty( $payload['safe_mode'] );
 		$intent = $payload['intent'] ?? $brief['intent'] ?? 'STEP_BY_STEP_GUIDE';
 		$micro_scenarios = $brief['micro_scenarios'] ?? [];
 		$target_word_count = (int) ( $brief['target_word_count'] ?? $word_max );
@@ -2583,6 +3572,9 @@ final class Steps {
 		$prompt = "You are a Romanian blog writer. Output ONLY HTML using allowed tags: h1, h2, h3, p, ul, ol, li, section, div, strong, em, a, table, thead, tbody, tr, th, td, details, summary. No markdown, no inline styles, no code blocks.\n\n";
 		if ( $no_citations ) {
 			$prompt .= "IMPORTANT: Acest articol nu are citări/surse research. Nu face afirmații tari, statistici sau procente. Evită expresii: \"s-a demonstrat\", \"studiile arată\", \"conform cercetărilor\". Folosește formulări prudente (ex: \"în practică\", \"în multe cazuri\", \"de obicei\").\n\n";
+		}
+		if ( $safe_mode ) {
+			$prompt .= "SAFE MODE STRICT: no numeric/legal deadlines, no named entities, no SPV, no insider statements unless explicitly present in research sources. Use cautious generic phrasing.\n\n";
 		}
 		if ( ! empty( $blacklist ) ) {
 			$prompt .= "Never use these phrases: " . implode( ', ', array_slice( $blacklist, 0, 30 ) ) . ". Avoid clickbait constructions.\n";
@@ -2811,12 +3803,15 @@ final class Steps {
 		$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 		$tokens_out = $out['usage']['completion_tokens'] ?? 0;
 		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.01 );
+		self::record_token_usage( $run_id, 'write_draft', $tokens_in, $tokens_out );
 		$content = self::strip_code_block_wrapper( $out['content'] );
 
 		// Run DOM post-processor immediately after draft.
 		if ( (bool) Settings::get( 'enable_dom_postprocess', true ) ) {
 			$content = self::normalize_html_contract( $content, [ 'brief' => $brief, 'category' => $payload['category'] ?? null, 'section_set' => $section_set, 'risk_flags' => $payload['risk_flags'] ?? [] ] );
 		}
+		$ensured_markers = SectionMarkerHelper::ensure_markers( $content, (string) ( $payload['category'] ?? '' ), true );
+		$content = (string) ( $ensured_markers['html'] ?? $content );
 
 		$payload = self::get_run_payload( $run_id );
 		$auto = self::blacklist_autoclean( $content );
@@ -2829,9 +3824,14 @@ final class Steps {
 		if ( ! isset( $payload['brief'] ) ) {
 			$payload['brief'] = $brief;
 		}
+		$payload['section_markers'] = $ensured_markers['added'] ?? [];
 		self::set_run_payload( $run_id, $payload );
 		self::mark_step_done( $run_id, 'write_draft' );
-		self::schedule_next( $run_id, 'edit_pass' );
+		if ( self::is_pipeline_v2_run( $run, $payload ) ) {
+			self::schedule_next( $run_id, 'value_precheck' );
+		} else {
+			self::schedule_next( $run_id, 'edit_pass' );
+		}
 		$elapsed = $timer();
 		self::store_step_debug( $run_id, 'write_draft', [
 			'model'       => 'premium',
@@ -2880,10 +3880,14 @@ final class Steps {
 
 		$intent = $payload['intent'] ?? $brief['intent'] ?? 'STEP_BY_STEP_GUIDE';
 		$no_citations = ! empty( $payload['no_citations'] );
+		$safe_mode = ! empty( $payload['safe_mode'] );
 
 		$prompt = "Edit this Romanian blog post. Keep it human, readable, Facebook-native. Keep total length >= {$word_min} words.\n\n";
 		if ( $no_citations ) {
 			$prompt .= "NO CITATIONS MODE: eliminate wording like \"s-a demonstrat\", \"studiile arata\", \"conform cercetarilor\". Prefer: \"in practica\", \"in multe cazuri\", \"de obicei\".\n";
+		}
+		if ( $safe_mode ) {
+			$prompt .= "SAFE MODE: remove numeric/legal deadlines, named entities and SPV mentions unless explicitly anchored in research_pack.\n";
 		}
 		$prompt .= "CRITICAL EDITING RULES:\n";
 		$prompt .= "1. NEVER start any paragraph with ':' (colon). Remove or rephrase if present.\n";
@@ -2922,22 +3926,26 @@ final class Steps {
 		}
 		$prompt .= "\nReturn ONLY the full HTML content.\n\n---\n\n" . $content_in;
 
-		Logger::log( $run_id, 'edit_pass', 'start model=premium input_chars=' . strlen( $content_in ), 'info' );
-		$out = OpenAI::completion( [ [ 'role' => 'user', 'content' => $prompt ] ], 'premium', 4000 );
+		Logger::log( $run_id, 'edit_pass', 'start model=' . $model_key . ' input_chars=' . strlen( $content_in ), 'info' );
+		$out = OpenAI::completion( [ [ 'role' => 'user', 'content' => $prompt ] ], $model_key, 4000 );
 		if ( ! empty( $out['error'] ) ) {
 			Logger::log( $run_id, 'edit_pass', 'OpenAI error: ' . $out['error'], 'error' );
 			throw new \Exception( $out['error'] );
 		}
 		$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 		$tokens_out = $out['usage']['completion_tokens'] ?? 0;
-		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.01 );
+		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, $cost_rate );
+		self::record_token_usage( $run_id, 'edit_pass', $tokens_in, $tokens_out );
 		$clean = self::strip_code_block_wrapper( $out['content'] );
 		if ( (bool) Settings::get( 'enable_dom_postprocess', true ) ) {
 			$clean = self::normalize_html_contract( $clean, [ 'brief' => $brief, 'category' => $category, 'section_set' => $section_set, 'risk_flags' => $payload['risk_flags'] ?? [] ] );
 		}
+		$ensured_markers = SectionMarkerHelper::ensure_markers( $clean, $category, true );
+		$clean = (string) ( $ensured_markers['html'] ?? $clean );
 		$payload = self::get_run_payload( $run_id );
 		$auto = self::blacklist_autoclean( $clean );
 		$payload['content'] = self::utf8_clean( $auto['content'] );
+		$payload['section_markers'] = $ensured_markers['added'] ?? ( $payload['section_markers'] ?? [] );
 		if ( ! empty( $auto['hits'] ) ) {
 			$payload['blacklist_autofixed'] = $auto['hits'];
 			Logger::log( $run_id, 'edit_pass', 'blacklist_autofixed=[' . implode( ', ', $auto['hits'] ) . ']', 'info' );
@@ -2948,7 +3956,7 @@ final class Steps {
 		self::schedule_next( $run_id, 'value_gate' );
 		$elapsed = $timer();
 		self::store_step_debug( $run_id, 'edit_pass', [
-			'model'       => 'premium',
+			'model'       => $model_key,
 			'prompt'      => $prompt,
 			'response'    => $clean,
 			'tokens_in'   => $tokens_in,
@@ -2964,8 +3972,9 @@ final class Steps {
 	private static function step_value_gate( $run_id, $run ) {
 		$timer = self::start_timer();
 		$payload = self::get_run_payload( $run_id );
+		$max_value_attempts = self::is_news_mode_run( $payload ) ? 2 : self::VALUE_GATE_MAX_ATTEMPTS;
 		$attempts = (int) ( $payload['value_gate_attempts'] ?? 0 );
-		if ( $attempts >= self::VALUE_GATE_MAX_ATTEMPTS ) {
+		if ( $attempts >= $max_value_attempts ) {
 			$reason = 'value_gate_max_retries_exceeded; last_issues=' . wp_json_encode( $payload['last_issues'] ?? $payload['qa_issues'] ?? [] );
 			RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
 			$payload['fail_reason'] = $reason;
@@ -2982,6 +3991,8 @@ final class Steps {
 		}
 		$spec = $payload['spec'] ?? null;
 		$category = $payload['category'] ?? 'curatenie';
+		$content_mode = self::get_content_mode_for_run( $payload );
+		$is_news_mode = ( $content_mode === 'news' );
 		$issues = [];
 
 		// (1) Section "Când NU funcționează" or synonyms
@@ -2992,7 +4003,7 @@ final class Steps {
 		}
 
 		// (2) Deliverable by spec type (only when spec exists)
-		if ( is_array( $spec ) && ! empty( $spec['deliverable_type'] ) ) {
+		if ( ! $is_news_mode && is_array( $spec ) && ! empty( $spec['deliverable_type'] ) ) {
 			$dt = strtolower( (string) $spec['deliverable_type'] );
 			if ( $dt === 'checklist' ) {
 				$li_count = preg_match_all( '/<li\b/i', $content_html ) ?: 0;
@@ -3015,13 +4026,13 @@ final class Steps {
 		}
 
 		// (3) Min micro-details: deterministic count of MICRO: marker (required=5). Fallback to heuristic if no marker.
-		$min_micro_value_gate = 5;
+		$min_micro_value_gate = $is_news_mode ? 0 : 5;
 		$micro_marker_count = ValueGateHelper::count_micro_marker( $plain_text );
 		$micro_count = $micro_marker_count;
 		if ( $micro_marker_count === 0 ) {
 			$micro_count = self::count_micro_details( $plain_text );
 		}
-		if ( $micro_count < $min_micro_value_gate ) {
+		if ( $min_micro_value_gate > 0 && $micro_count < $min_micro_value_gate ) {
 			if ( $micro_marker_count > 0 ) {
 				$issues[] = [ 'type' => 'value', 'message' => "Micro-detalii insuficiente (MICRO:). Required=$min_micro_value_gate, found=$micro_marker_count." ];
 				Logger::log( $run_id, 'value_gate', "micro_details required=$min_micro_value_gate found=$micro_marker_count (MICRO:)", 'info' );
@@ -3030,26 +4041,105 @@ final class Steps {
 			}
 		}
 		$numbers_count = self::count_concrete_numbers( $plain_text );
-		if ( $numbers_count < 2 ) {
+		if ( ! $is_news_mode && $numbers_count < 2 ) {
 			$issues[] = [ 'type' => 'value', 'message' => "Minim 2 numere concrete (minute, lei, grade etc.) în text; găsite: $numbers_count." ];
 		}
 
 		// Style/structure baseline (value_gate uses higher bar: min 5 micro)
 		$style_issues = self::validate_style_and_structure( $content_html, $plain_text, $category );
-		$min_micro_style = (int) Settings::get( 'pg_style_min_micro_details', 3 );
-		$micro_ok = $micro_count >= $min_micro_value_gate;
+		$micro_ok = $min_micro_value_gate === 0 ? true : ( $micro_count >= $min_micro_value_gate );
 		foreach ( $style_issues as $si ) {
 			if ( ( $si['type'] ?? '' ) === 'structure' || ( ( $si['type'] ?? '' ) === 'style_budget' && $micro_ok ) ) {
 				$issues[] = array_merge( $si, [ 'type' => 'value' ] );
 			}
 		}
+		if ( $is_news_mode ) {
+			list( $news_min_words, $news_max_words ) = self::get_news_word_bounds();
+			$news_word_count = str_word_count( $plain_text );
+			if ( $news_word_count < $news_min_words || $news_word_count > $news_max_words ) {
+				$issues[] = [
+					'type'    => 'value',
+					'code'    => 'NEWS_WORD_COUNT',
+					'message' => 'NEWS_WORD_COUNT: articolul trebuie sa aiba ' . $news_min_words . '-' . $news_max_words . ' cuvinte; are ' . $news_word_count . '.',
+				];
+			}
+			if ( stripos( $plain_text, 'surse' ) === false ) {
+				$issues[] = [
+					'type'    => 'value',
+					'code'    => 'NEWS_SOURCES_SECTION_MISSING',
+					'message' => 'NEWS_SOURCES_SECTION_MISSING: lipseste sectiunea Surse.',
+				];
+			}
+			$source_urls = array_map(
+				function( $s ) {
+					return trim( (string) ( $s['url'] ?? '' ) );
+				},
+				(array) ( $payload['source_pack']['sources'] ?? [] )
+			);
+			$source_urls = array_values( array_filter( $source_urls ) );
+			$matched_sources = 0;
+			foreach ( $source_urls as $source_url ) {
+				if ( strpos( $content_html, $source_url ) !== false ) {
+					$matched_sources++;
+				}
+			}
+			if ( ! empty( $source_urls ) && $matched_sources < 1 ) {
+				$issues[] = [
+					'type'    => 'value',
+					'code'    => 'NEWS_SOURCES_NOT_REFERENCED',
+					'message' => 'NEWS_SOURCES_NOT_REFERENCED: articolul nu include linkurile sursa in sectiunea Surse.',
+				];
+			}
+		}
+
+		$research_pack = is_array( $payload['research_pack'] ?? null ) ? $payload['research_pack'] : [];
+		$quality = ValueGateHelper::run_quality_validators( $content_html, $research_pack );
+		if ( empty( $quality['ok'] ) ) {
+			foreach ( (array) ( $quality['issues'] ?? [] ) as $issue ) {
+				$issues[] = [
+					'type'      => 'value',
+					'validator' => (string) ( $issue['validator'] ?? 'quality_validator' ),
+					'code'      => (string) ( $issue['code'] ?? 'VALUE_GATE_VALIDATOR_FAIL' ),
+					'message'   => (string) ( $issue['message'] ?? 'Validator fail' ),
+					'match'     => (string) ( $issue['match'] ?? '' ),
+				];
+			}
+		}
+
+		$safe_mode = ! empty( $payload['safe_mode'] );
+		if ( $safe_mode && ! empty( $payload['no_citations'] ) ) {
+			if ( preg_match( '/\b\d{1,3}\s*(ore?|zile|saptamani|săptămâni|luni|ani|lei|ron|%|kwh)\b/iu', $plain_text ) ) {
+				$issues[] = [ 'type' => 'value', 'validator' => 'safe_mode', 'code' => 'SAFE_MODE_UNANCHORED_NUMERIC', 'message' => 'SAFE_MODE_UNANCHORED_NUMERIC: numeric/time/legal claims are forbidden without research.' ];
+			}
+			if ( preg_match( '/\bSPV\b/u', $plain_text ) ) {
+				$issues[] = [ 'type' => 'value', 'validator' => 'safe_mode', 'code' => 'SAFE_MODE_SPV', 'message' => 'SAFE_MODE_SPV: SPV mention forbidden in safe_mode without research.' ];
+			}
+		}
+
+		$payload['gate_results'] = is_array( $payload['gate_results'] ?? null ) ? $payload['gate_results'] : [];
+		$payload['gate_results']['value_gate'] = [
+			'ok'         => empty( $issues ),
+			'issues'     => $issues,
+			'micro_count'=> $micro_count,
+			'numbers'    => $numbers_count,
+			'validators' => $quality['validators'] ?? [],
+		];
 
 		if ( ! empty( $issues ) ) {
-			$payload = self::get_run_payload( $run_id );
 			$payload['qa_issues'] = $issues;
 			$payload['value_gate_attempts'] = $attempts + 1;
-			if ( $payload['value_gate_attempts'] >= self::VALUE_GATE_MAX_ATTEMPTS ) {
-				$reason = 'value_gate_max_retries_exceeded; last_issues=' . wp_json_encode( $issues );
+			$failure_codes = array_values( array_unique( array_filter( array_map( function( $issue ) { return (string) ( $issue['code'] ?? '' ); }, $issues ) ) ) );
+			foreach ( $failure_codes as $code ) {
+				if ( stripos( $code, 'SPECIFIC_CLAIMS' ) !== false ) {
+					Logger::log( $run_id, 'value_gate', 'event=value_gate_fail_specific_claims code=' . $code, 'warning' );
+				} elseif ( stripos( $code, 'TRUNCATION' ) !== false ) {
+					Logger::log( $run_id, 'value_gate', 'event=value_gate_fail_truncation code=' . $code, 'warning' );
+				} elseif ( stripos( $code, 'REPETITION' ) !== false ) {
+					Logger::log( $run_id, 'value_gate', 'event=value_gate_fail_repetition code=' . $code, 'warning' );
+				}
+			}
+			if ( $payload['value_gate_attempts'] >= $max_value_attempts ) {
+				$reason = 'value_gate_max_retries_exceeded; failure_codes=' . implode( ',', $failure_codes ) . '; last_issues=' . wp_json_encode( $issues );
 				RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
 				$payload['fail_reason'] = $reason;
 				$payload['last_issues'] = $issues;
@@ -3060,14 +4150,19 @@ final class Steps {
 			self::set_run_payload( $run_id, $payload );
 			RunRepository::update_step( $run_id, 'edit_fix', $payload, null, null );
 			self::schedule_next( $run_id, 'edit_fix' );
-			Logger::log( $run_id, 'value_gate', 'FAIL attempt=' . ( $attempts + 1 ) . '/' . self::VALUE_GATE_MAX_ATTEMPTS . ' issues=' . count( $issues ) . ' ' . implode( '; ', array_column( $issues, 'message' ) ), 'warning' );
+			Logger::log( $run_id, 'value_gate', 'FAIL attempt=' . ( $attempts + 1 ) . '/' . $max_value_attempts . ' issues=' . count( $issues ) . ' ' . implode( '; ', array_column( $issues, 'message' ) ), 'warning' );
 			return;
 		}
 
+		self::set_run_payload( $run_id, $payload );
 		self::mark_step_done( $run_id, 'value_gate' );
-		self::schedule_next( $run_id, 'fact_safety' );
+		if ( self::is_pipeline_v2_run( $run, $payload ) ) {
+			self::schedule_next( $run_id, 'qa_gate' );
+		} else {
+			self::schedule_next( $run_id, 'fact_safety' );
+		}
 		$elapsed = $timer();
-		Logger::log( $run_id, 'value_gate', "PASS duration={$elapsed}ms", 'info' );
+		Logger::log( $run_id, 'value_gate', "PASS duration={$elapsed}ms micro_count_marker=$micro_marker_count", 'info' );
 	}
 
 	private static function count_concrete_numbers( $plain ) {
@@ -3146,6 +4241,7 @@ final class Steps {
 			$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 			$tokens_out = $out['usage']['completion_tokens'] ?? 0;
 			CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
+			self::record_token_usage( $run_id, 'fact_safety', $tokens_in, $tokens_out );
 			$clean = self::strip_code_block_wrapper( $out['content'] );
 			$payload = self::get_run_payload( $run_id );
 			$payload['content'] = $clean;
@@ -3279,6 +4375,7 @@ final class Steps {
 			$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 			$tokens_out_val = $out['usage']['completion_tokens'] ?? 0;
 			CostMeter::record_cost( $run_id, $tokens_in, $tokens_out_val, 0.001 );
+			self::record_token_usage( $run_id, 'safety_rewrite', $tokens_in, $tokens_out_val );
 			$clean = self::strip_code_block_wrapper( $out['content'] );
 			if ( (bool) Settings::get( 'enable_dom_postprocess', true ) ) {
 				$section_set = $payload['section_set'] ?? [];
@@ -3644,11 +4741,76 @@ final class Steps {
 			$has_micro_only_issue = $only_micro;
 		}
 
+		$fix_target = (string) ( $payload['fix_target'] ?? '' );
+		if ( $fix_target === 'excerpt' ) {
+			$excerpt_in = (string) ( $payload['excerpt_html'] ?? $content_in );
+			$excerpt_prompt = "Fix ONLY these issues in this Romanian excerpt HTML. Keep markers <!--PG:TLDR-->, <!--PG:LIMITATIONS-->, <!--PG:MICRO-->.\n";
+			$excerpt_prompt .= "No domain drift. No unrelated metaphors. Keep it concise.\n";
+			$excerpt_prompt .= "Issues: {$issues_text}\nReturn ONLY full HTML excerpt.\n\n---\n\n{$excerpt_in}";
+			Logger::log( $run_id, 'edit_fix', 'excerpt-targeted fix start', 'info' );
+			$out_excerpt = OpenAI::completion( [ [ 'role' => 'user', 'content' => $excerpt_prompt ] ], 'economy', 1800 );
+			if ( ! empty( $out_excerpt['error'] ) ) {
+				throw new \Exception( 'excerpt fix error: ' . $out_excerpt['error'] );
+			}
+			$tokens_in = (int) ( $out_excerpt['usage']['prompt_tokens'] ?? 0 );
+			$tokens_out = (int) ( $out_excerpt['usage']['completion_tokens'] ?? 0 );
+			CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
+			self::record_token_usage( $run_id, 'edit_fix', $tokens_in, $tokens_out );
+			$fixed_excerpt = self::strip_code_block_wrapper( (string) ( $out_excerpt['content'] ?? '' ) );
+			$ensured = SectionMarkerHelper::ensure_markers( $fixed_excerpt, (string) ( $payload['category'] ?? '' ), true );
+			$payload['excerpt_html'] = self::utf8_clean( (string) ( $ensured['html'] ?? $fixed_excerpt ) );
+			$payload['edit_fix_attempts'] = $edit_fix_attempts + 1;
+			unset( $payload['fix_target'], $payload['qa_issues'] );
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'edit_fix' );
+			self::schedule_next( $run_id, 'excerpt_gate' );
+			Logger::log( $run_id, 'edit_fix', 'excerpt-targeted fix end attempt=' . $payload['edit_fix_attempts'], 'info' );
+			return;
+		}
+
+		$is_domain_drift_issue = false;
+		foreach ( $qa_issues as $issue ) {
+			$msg = (string) ( $issue['message'] ?? '' );
+			if ( ( $issue['type'] ?? '' ) === 'domain_drift' || stripos( $msg, 'DOMAIN_DRIFT' ) !== false ) {
+				$is_domain_drift_issue = true;
+				break;
+			}
+		}
+		if ( $is_domain_drift_issue ) {
+			$category = (string) ( $payload['category'] ?? 'actualitate' );
+			$ensured = SectionMarkerHelper::ensure_markers( $content_in, $category, true );
+			$fixed = (string) ( $ensured['html'] ?? $content_in );
+			$tokens_to_remove = [];
+			foreach ( $qa_issues as $issue ) {
+				$msg = (string) ( $issue['message'] ?? '' );
+				if ( preg_match( '/Remove:\s*(.+)$/i', $msg, $m ) ) {
+					$tokens_to_remove = array_merge( $tokens_to_remove, array_map( 'trim', explode( ',', (string) $m[1] ) ) );
+				}
+			}
+			$tokens_to_remove = array_values( array_filter( array_unique( $tokens_to_remove ) ) );
+			foreach ( $tokens_to_remove as $token ) {
+				$fixed = str_ireplace( $token, '', $fixed );
+			}
+			$payload['content'] = self::utf8_clean( $fixed );
+			$payload['edit_fix_attempts'] = $edit_fix_attempts + 1;
+			$payload['section_markers'] = $ensured['added'] ?? [];
+			$payload['last_issues'] = $qa_issues;
+			unset( $payload['qa_issues'] );
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'edit_fix' );
+			self::schedule_next( $run_id, 'qa_gate' );
+			Logger::log( $run_id, 'edit_fix', 'domain_drift marker-based deterministic fix applied tokens_removed=' . implode( ',', $tokens_to_remove ), 'warning' );
+			return;
+		}
+
 		$prompt = "Fix ONLY these issues in this Romanian blog post. Keep HTML. Do not rewrite everything. Preserve all correct content.\n";
 		$prompt .= "HTML CONTRACT: Keep <article class=\"pg-article\"> wrapper and section classes/data-pg attributes. No inline styles. Allowed tags: h1, h2, h3, p, ul, ol, li, section, div, strong, em, a, table, thead, tbody, tr, th, td, details, summary. Use <details>/<summary> ONLY for FAQ; program/plan/schedule as <ul>, <ol>, or <table>, never accordion. Voice: 2nd person singular (tu).\n";
 		$prompt .= "Never use blacklist phrases and avoid clickbait constructions.\n";
 		if ( ! empty( $payload['no_citations'] ) ) {
 			$prompt .= "NO CITATIONS MODE: Interzis sa folosesti expresii precum \"s-a demonstrat\", \"studiile arata\", \"conform cercetarilor\". Foloseste ton prudent: \"in practica\", \"de obicei\", \"in multe cazuri\".\n";
+		}
+		if ( ! empty( $payload['safe_mode'] ) ) {
+			$prompt .= "SAFE MODE: eliminate unanchored numeric/legal/time claims and named entities.\n";
 		}
 		if ( $has_safety_issue ) {
 			$prompt .= "SAFETY: If there are unsafe claims (chemical mixes, medical promises), soften or remove them.\n";
@@ -3698,15 +4860,19 @@ final class Steps {
 		$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 		$tokens_out = $out['usage']['completion_tokens'] ?? 0;
 		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.01 );
+		self::record_token_usage( $run_id, 'edit_fix', $tokens_in, $tokens_out );
 		$clean = self::strip_code_block_wrapper( $out['content'] );
 		$brief = $payload['brief'] ?? [];
 		$section_set = $payload['section_set'] ?? [];
 		if ( (bool) Settings::get( 'enable_dom_postprocess', true ) ) {
 			$clean = self::normalize_html_contract( $clean, [ 'brief' => $brief, 'category' => ( $payload['category'] ?? null ), 'section_set' => $section_set, 'risk_flags' => $payload['risk_flags'] ?? [] ] );
 		}
+		$ensured_markers = SectionMarkerHelper::ensure_markers( $clean, (string) ( $payload['category'] ?? '' ), true );
+		$clean = (string) ( $ensured_markers['html'] ?? $clean );
 		$payload = self::get_run_payload( $run_id );
 		$auto = self::blacklist_autoclean( $clean );
 		$payload['content'] = self::utf8_clean( $auto['content'] );
+		$payload['section_markers'] = $ensured_markers['added'] ?? ( $payload['section_markers'] ?? [] );
 		if ( ! empty( $auto['hits'] ) ) {
 			$payload['blacklist_autofixed'] = $auto['hits'];
 			Logger::log( $run_id, 'edit_fix', 'blacklist_autofixed=[' . implode( ', ', $auto['hits'] ) . ']', 'info' );
@@ -4152,12 +5318,13 @@ final class Steps {
 
 		if ( ! empty( $issues ) ) {
 			Logger::log( $run_id, 'qa_gate', 'QA issues: ' . wp_json_encode( $issues ), 'warning' );
+			$is_v2 = self::is_pipeline_v2_run( $run, $payload );
 			// Fact-safety retry: if fact_safety issues found, re-run fact_safety once with explicit issues.
 			$fact_safety_issues_list = array_filter( $issues, function ( $i ) {
 				return ( $i['type'] ?? '' ) === 'fact_safety';
 			} );
 			$fact_safety_attempts = (int) ( $payload['fact_safety_attempts'] ?? ( $payload['fact_safety_retry_attempts'] ?? 0 ) );
-			if ( ! empty( $fact_safety_issues_list ) && $fact_safety_attempts < 1 ) {
+			if ( ! $is_v2 && ! empty( $fact_safety_issues_list ) && $fact_safety_attempts < 1 ) {
 				$payload['fact_safety_attempts'] = $fact_safety_attempts + 1;
 				$payload['fact_safety_retry_issues'] = array_values( $fact_safety_issues_list );
 				unset( $payload['steps_done']['fact_safety'] );
@@ -4172,7 +5339,7 @@ final class Steps {
 				return ( $i['type'] ?? '' ) === 'coherence';
 			} );
 			$coherence_fix_attempts = (int) ( $payload['coherence_fix_attempts'] ?? 0 );
-			if ( ! empty( $coherence_issues_list ) && $coherence_fix_attempts < 1 ) {
+			if ( ! $is_v2 && ! empty( $coherence_issues_list ) && $coherence_fix_attempts < 1 ) {
 				$payload['coherence_fix_issues'] = array_values( $coherence_issues_list );
 				$payload['coherence_fix_attempts'] = 1;
 				unset( $payload['steps_done']['edit_pass'] );
@@ -4184,13 +5351,14 @@ final class Steps {
 			}
 			$enable_repair = (bool) Settings::get( 'enable_repair_loop', true );
 			$fix_attempts  = (int) ( $payload['fix_attempts'] ?? 0 );
-			if ( $enable_repair && $fix_attempts < 3 ) {
+			$qa_repair_max = self::is_news_mode_run( $payload ) ? 1 : 3;
+			if ( $enable_repair && $fix_attempts < $qa_repair_max ) {
 				$payload['qa_issues']   = $issues;
 				$payload['fix_attempts'] = $fix_attempts + 1;
 				self::set_run_payload( $run_id, $payload );
 				self::mark_step_done( $run_id, 'qa_gate' );
 				self::schedule_next( $run_id, 'edit_fix' );
-				Logger::log( $run_id, 'qa_gate', 'QA failed, scheduling edit_fix (attempt ' . ( $fix_attempts + 1 ) . ')', 'warning' );
+				Logger::log( $run_id, 'qa_gate', 'QA failed, scheduling edit_fix (attempt ' . ( $fix_attempts + 1 ) . '/' . $qa_repair_max . ')', 'warning' );
 				return;
 			}
 			RunRepository::set_status( $run_id, 'failed', 'QA failed: ' . $issues[0]['message'] );
@@ -6083,6 +7251,8 @@ final class Steps {
 		$llm_steps = [
 			'build_brief',
 			'research_pack',
+			'write_excerpt',
+			'expand_draft',
 			'write_draft',
 			'edit_pass',
 			'fact_safety',
@@ -6112,3 +7282,5 @@ final class Steps {
 		}
 	}
 }
+
+

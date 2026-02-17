@@ -2,6 +2,7 @@
 namespace PG\PostsGenerator\Queue;
 
 use PG\PostsGenerator\DB;
+use PG\PostsGenerator\Settings;
 use PG\PostsGenerator\TopicBank;
 use PG\PostsGenerator\Signals\TopicsRepository;
 
@@ -48,13 +49,24 @@ final class RunRepository {
 	public static function create( $topic_id, $custom_subject, $mode, $scheduled_at = null ) {
 		global $wpdb;
 		$table = DB::get_table( 'runs' );
+		$pipeline_version = (string) Settings::get( 'pg_pipeline_version', 'v1' );
+		if ( ! in_array( $pipeline_version, [ 'v1', 'v2' ], true ) ) {
+			$pipeline_version = 'v1';
+		}
+		$initial_payload = [
+			'pipeline_version' => $pipeline_version,
+			'content_mode'     => (string) Settings::get( 'pg_content_mode', 'news' ),
+		];
+		if ( $pipeline_version === 'v2' ) {
+			$initial_payload['enable_edit_pass_v2'] = (bool) Settings::get( 'pg_enable_edit_pass_v2', false );
+		}
 		$wpdb->insert( $table, [
 			'topic_id'       => $topic_id ?: null,
 			'custom_subject' => $custom_subject,
 			'mode'           => $mode,
 			'status'         => 'pending',
 			'step'           => null,
-			'payload'        => '{}',
+			'payload'        => wp_json_encode( $initial_payload ),
 			'scheduled_at'   => $scheduled_at,
 		], [ '%d', '%s', '%s', '%s', '%s', '%s', '%s' ] );
 		return $wpdb->insert_id;
@@ -97,8 +109,20 @@ final class RunRepository {
 		if ( ! empty( $meta['topic_spec'] ) && is_array( $meta['topic_spec'] ) ) {
 			$topic_spec = array_merge( $topic_spec, $meta['topic_spec'] );
 		}
-		$category = $candidate['category'] ?? $topic_spec['category_suggested'] ?? 'curatenie';
+		$category = isset( $candidate['category'] ) && (string) $candidate['category'] !== '' ? (string) $candidate['category'] : null;
+		if ( $category === null ) {
+			$allowed = \PG\PostsGenerator\TopicBank::get_available_category_slugs();
+			$title_for_cat = $candidate['title'] ?? $candidate['seed'] ?? '';
+			$classified = \PG\PostsGenerator\CategoryClassifier::classify( $title_for_cat, '', $allowed, [ 'fallback_slug' => \PG\PostsGenerator\Settings::get( 'pg_category_fallback', 'actualitate' ) ] );
+			$category = in_array( $classified['category_slug'], $allowed, true ) ? $classified['category_slug'] : ( $allowed[0] ?? 'actualitate' );
+		}
+		$pipeline_version = (string) Settings::get( 'pg_pipeline_version', 'v1' );
+		if ( ! in_array( $pipeline_version, [ 'v1', 'v2' ], true ) ) {
+			$pipeline_version = 'v1';
+		}
 		$payload = [
+			'pipeline_version' => $pipeline_version,
+			'content_mode'     => (string) Settings::get( 'pg_content_mode', 'news' ),
 			'category'         => $category,
 			'candidate_id'     => (int) $candidate_id,
 			'topic_payload'    => $topic_payload,
@@ -106,6 +130,9 @@ final class RunRepository {
 			'candidate_kind'   => $candidate['kind'] ?? 'seo',
 			'candidate_source' => $candidate['source'] ?? 'signals',
 		];
+		if ( $pipeline_version === 'v2' ) {
+			$payload['enable_edit_pass_v2'] = (bool) Settings::get( 'pg_enable_edit_pass_v2', false );
+		}
 		$run_id = self::create( (int) $candidate_id, null, $mode, $scheduled_at );
 		if ( ! $run_id ) {
 			return 0;
@@ -161,6 +188,40 @@ final class RunRepository {
 		global $wpdb;
 		$table = DB::get_table( 'runs' );
 		return $wpdb->update( $table, [ 'wp_post_id' => null ], [ 'id' => $run_id ], [ '%s' ], [ '%d' ] );
+	}
+
+	/**
+	 * Cancel a run: set status to cancelled and clear _in_progress so any stuck step is released.
+	 *
+	 * @param int $run_id Run ID.
+	 * @return array|null Run row or null if not found.
+	 */
+	public static function cancel( $run_id ) {
+		$run = self::get( $run_id );
+		if ( ! $run ) {
+			return null;
+		}
+		$status = $run['status'] ?? '';
+		if ( in_array( $status, [ 'done', 'failed', 'blocked', 'needs_manual_review', 'cancelled' ], true ) ) {
+			return $run;
+		}
+		$payload = is_array( $run['payload'] ?? null ) ? $run['payload'] : [];
+		unset( $payload['_in_progress'] );
+		global $wpdb;
+		$table = DB::get_table( 'runs' );
+		$wpdb->update(
+			$table,
+			[
+				'status'    => 'cancelled',
+				'error'     => 'cancelled_by_user',
+				'payload'   => wp_json_encode( $payload ),
+				'updated_at' => current_time( 'mysql' ),
+			],
+			[ 'id' => $run_id ],
+			[ '%s', '%s', '%s', '%s' ],
+			[ '%d' ]
+		);
+		return self::get( $run_id );
 	}
 
 	public static function get_today_planned() {
