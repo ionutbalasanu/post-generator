@@ -37,6 +37,7 @@ final class Scheduler {
 		add_action( self::HOOK_FETCH_SIGNALS, [ SignalFetcher::class, 'fetch_all' ] );
 		add_action( self::HOOK_BUILD_CANDIDATES, [ TopicForge::class, 'forge_from_signals' ] );
 		add_action( self::HOOK_RUN_STEP, [ __CLASS__, 'run_step_callback' ], 10, 2 );
+		add_action( 'init', [ __CLASS__, 'maybe_progress_manual_pending_run' ], 20 );
 		if ( ! function_exists( 'as_schedule_single_action' ) ) {
 			add_filter( 'cron_schedules', [ __CLASS__, 'register_cron_schedules' ] );
 			add_action( 'init', [ __CLASS__, 'maybe_run_cron' ] );
@@ -47,6 +48,59 @@ final class Scheduler {
 		self::schedule_autopilot_if_not();
 		self::schedule_fetch_signals_if_not();
 		self::schedule_build_candidates_if_not();
+	}
+
+	public static function maybe_progress_manual_pending_run() {
+		// Request-driven fallback when cron/queue runner is unreliable.
+		if ( defined( 'DOING_CRON' ) && DOING_CRON ) {
+			return;
+		}
+		if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+			return;
+		}
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return;
+		}
+		if ( wp_doing_ajax() ) {
+			return;
+		}
+		$lock_key = 'pg_manual_runner_fallback_lock';
+		if ( get_transient( $lock_key ) ) {
+			return;
+		}
+		set_transient( $lock_key, 1, 12 );
+		try {
+			$runs = RunRepository::get_all( 'pending', 25 );
+			if ( ! empty( $runs ) && is_array( $runs ) ) {
+				foreach ( $runs as $run ) {
+					$run_id = (int) ( $run['id'] ?? 0 );
+					if ( $run_id <= 0 ) {
+						continue;
+					}
+					$mode = (string) ( $run['mode'] ?? '' );
+					$scheduled_at = isset( $run['scheduled_at'] ) ? trim( (string) $run['scheduled_at'] ) : '';
+					$is_manual_immediate = ( $mode === 'manual' && $scheduled_at === '' );
+					if ( ! $is_manual_immediate ) {
+						continue;
+					}
+					$step = (string) ( $run['step'] ?? '' );
+					if ( $step === '' ) {
+						continue;
+					}
+					$payload = is_array( $run['payload'] ?? null ) ? $run['payload'] : [];
+					if ( ! empty( $payload['_in_progress'] ) ) {
+						continue;
+					}
+					Logger::log( $run_id, 'manual_runner', 'fallback advancing step=' . $step, 'info' );
+					Steps::run_step( $run_id, $step );
+					// Process only one run per request.
+					break;
+				}
+			}
+		} catch ( \Throwable $e ) {
+			Logger::log( 0, 'manual_runner', 'fallback error: ' . $e->getMessage(), 'warning' );
+		}
+		delete_transient( $lock_key );
 	}
 
 	public static function run_step_callback( $run_id, $step ) {
