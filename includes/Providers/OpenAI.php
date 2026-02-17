@@ -18,7 +18,9 @@ final class OpenAI {
 		$key = Settings::get( 'openai_api_key' );
 		$model = $model_key === 'economy' ? Settings::get( 'openai_model_economy', 'gpt-4o-mini' ) : Settings::get( 'openai_model_premium', 'gpt-4.1' );
 		if ( empty( $key ) ) {
-			return self::mock_completion( $messages, $model_key );
+			$mock = self::mock_completion( $messages, $model_key );
+			$mock['model'] = $model;
+			return $mock;
 		}
 		$timeout_sec = (int) $timeout;
 		if ( $timeout_sec < 60 ) {
@@ -40,16 +42,17 @@ final class OpenAI {
 			'timeout' => $timeout_sec,
 		], $context );
 		if ( is_wp_error( $res ) ) {
-			return [ 'error' => $res->get_error_message(), 'usage' => [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ] ];
+			return [ 'error' => $res->get_error_message(), 'usage' => [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ], 'model' => $model ];
 		}
 		$code = wp_remote_retrieve_response_code( $res );
 		$data = json_decode( wp_remote_retrieve_body( $res ), true );
 		if ( $code !== 200 || empty( $data['choices'][0]['message']['content'] ) ) {
-			return [ 'error' => $data['error']['message'] ?? 'Unknown API error', 'usage' => $data['usage'] ?? [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ] ];
+			return [ 'error' => $data['error']['message'] ?? 'Unknown API error', 'usage' => $data['usage'] ?? [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ], 'model' => $model ];
 		}
 		return [
 			'content' => $data['choices'][0]['message']['content'],
 			'usage'   => $data['usage'] ?? [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ],
+			'model'   => $model,
 		];
 	}
 
@@ -66,7 +69,7 @@ final class OpenAI {
 	public static function responses( $input, $model_key = 'research', $max_output_tokens = 800, $tools = [], $timeout = 90, $response_format = null, $context = [] ) {
 		$key = Settings::get( 'openai_api_key' );
 		if ( empty( $key ) ) {
-			return [ 'error' => 'Missing OpenAI API key', 'content' => '', 'usage' => [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ], 'citations' => [] ];
+			return [ 'error' => 'Missing OpenAI API key', 'content' => '', 'usage' => [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ], 'citations' => [], 'model' => (string) $model_key ];
 		}
 
 		$model = $model_key;
@@ -105,12 +108,12 @@ final class OpenAI {
 			'timeout' => $timeout_sec,
 		], $context );
 		if ( is_wp_error( $res ) ) {
-			return [ 'error' => $res->get_error_message(), 'content' => '', 'usage' => [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ], 'citations' => [] ];
+			return [ 'error' => $res->get_error_message(), 'content' => '', 'usage' => [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ], 'citations' => [], 'model' => $model ];
 		}
 		$code = wp_remote_retrieve_response_code( $res );
 		$data = json_decode( wp_remote_retrieve_body( $res ), true );
 		if ( $code !== 200 || empty( $data ) ) {
-			return [ 'error' => $data['error']['message'] ?? 'Unknown API error', 'content' => '', 'usage' => $data['usage'] ?? [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ], 'citations' => [] ];
+			return [ 'error' => $data['error']['message'] ?? 'Unknown API error', 'content' => '', 'usage' => $data['usage'] ?? [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ], 'citations' => [], 'model' => $model ];
 		}
 
 		$content = '';
@@ -159,6 +162,7 @@ final class OpenAI {
 			'content'   => $content,
 			'usage'     => $data['usage'] ?? [ 'prompt_tokens' => 0, 'completion_tokens' => 0 ],
 			'citations' => array_values( $citations ),
+			'model'     => $model,
 		];
 	}
 
@@ -256,6 +260,7 @@ final class OpenAI {
 		return [
 			'content' => $content,
 			'usage'   => [ 'prompt_tokens' => 100, 'completion_tokens' => $words ],
+			'model'   => $model_key === 'economy' ? Settings::get( 'openai_model_economy', 'gpt-4o-mini' ) : Settings::get( 'openai_model_premium', 'gpt-4.1' ),
 		];
 	}
 }

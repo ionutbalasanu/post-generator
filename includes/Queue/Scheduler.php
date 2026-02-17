@@ -65,10 +65,9 @@ final class Scheduler {
 			return;
 		}
 		$lock_key = 'pg_manual_runner_fallback_lock';
-		if ( get_transient( $lock_key ) ) {
+		if ( ! self::acquire_manual_runner_lock( $lock_key, 15 ) ) {
 			return;
 		}
-		set_transient( $lock_key, 1, 12 );
 		try {
 			$runs = RunRepository::get_all( 'pending', 25 );
 			if ( ! empty( $runs ) && is_array( $runs ) ) {
@@ -87,6 +86,11 @@ final class Scheduler {
 					if ( $step === '' ) {
 						continue;
 					}
+					$cooldown_key = 'pg_manual_runner_tick_' . $run_id . '_' . md5( $step );
+					if ( get_transient( $cooldown_key ) ) {
+						continue;
+					}
+					set_transient( $cooldown_key, 1, 4 );
 					$payload = is_array( $run['payload'] ?? null ) ? $run['payload'] : [];
 					if ( ! empty( $payload['_in_progress'] ) ) {
 						continue;
@@ -100,7 +104,23 @@ final class Scheduler {
 		} catch ( \Throwable $e ) {
 			Logger::log( 0, 'manual_runner', 'fallback error: ' . $e->getMessage(), 'warning' );
 		}
-		delete_transient( $lock_key );
+		self::release_manual_runner_lock( $lock_key );
+	}
+
+	private static function acquire_manual_runner_lock( $lock_key, $stale_after_seconds = 15 ) {
+		$now = time();
+		$existing = (int) get_option( $lock_key, 0 );
+		if ( $existing > 0 && ( $now - $existing ) < $stale_after_seconds ) {
+			return false;
+		}
+		if ( $existing > 0 && ( $now - $existing ) >= $stale_after_seconds ) {
+			delete_option( $lock_key );
+		}
+		return (bool) add_option( $lock_key, (string) $now, '', false );
+	}
+
+	private static function release_manual_runner_lock( $lock_key ) {
+		delete_option( $lock_key );
 	}
 
 	public static function run_step_callback( $run_id, $step ) {
@@ -304,6 +324,7 @@ final class Scheduler {
 		delete_transient( 'pg_batch_in_progress' );
 		delete_transient( 'pg_manual_runner_fallback_lock' );
 		delete_transient( 'pg_cron_lock' );
+		delete_option( 'pg_manual_runner_fallback_lock' );
 	}
 
 	public static function schedule_step( $run_id, $step, $timestamp = null ) {

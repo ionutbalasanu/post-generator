@@ -18,6 +18,8 @@ final class Text {
 		$text = is_string( $value ) ? $value : '';
 		$text = wp_check_invalid_utf8( $text, true );
 		if ( $decode_entities ) {
+			// Repair malformed numeric entities like "&537;" then decode.
+			$text = preg_replace( '/&(\d{2,5});/u', '&#$1;', $text );
 			$text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		}
 		if ( function_exists( 'mb_convert_encoding' ) ) {
@@ -47,7 +49,6 @@ final class Text {
 		if ( ! is_string( $value ) || $value === '' ) {
 			return false;
 		}
-		return strpos( $value, '�' ) !== false || strpos( $value, "\xEF\xBF\xBD" ) !== false;
+		return strpos( $value, "\xEF\xBF\xBD" ) !== false;
 	}
 }
-

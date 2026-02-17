@@ -21,6 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Steps {
+	const NEWS_RSS_CATEGORIES = [ 'actualitate', 'politica', 'economie', 'tehnologie', 'sport', 'cultura' ];
 
 	// #region agent log
 	private static function debug_log( $message, $data = [], $hypothesis_id = '' ) {
@@ -1820,7 +1821,21 @@ final class Steps {
 		$payload['topic_kind'] = $kind;
 		$payload['topic_source'] = $source;
 		$payload['category'] = $category;
+		$payload['content_mode'] = self::get_content_mode_for_run( $payload );
 		self::set_run_payload( $run_id, $payload );
+
+		if ( self::is_news_rss_mode_run( $payload ) ) {
+			$spec = self::build_news_rss_spec( $subject );
+			$payload['spec'] = $spec;
+			$payload['enable_edit_pass_v2'] = false;
+			$payload['news_rss_mode'] = true;
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'build_spec' );
+			self::schedule_next( $run_id, 'build_brief' );
+			$elapsed = $timer();
+			Logger::log( $run_id, 'build_spec', 'done duration=' . $elapsed . 'ms deliverable_type=' . ( $spec['deliverable_type'] ?? 'news_explainer' ) . ' mode=news_rss', 'info' );
+			return;
+		}
 
 		$spec = null;
 		if ( ! empty( $payload['topic_spec'] ) && is_array( $payload['topic_spec'] ) ) {
@@ -1907,6 +1922,40 @@ final class Steps {
 		if ( empty( $subject ) ) {
 			Logger::log( $run_id, 'build_brief', 'No subject for brief (topic_id/custom_subject/topic_payload missing)', 'error' );
 			throw new \Exception( 'No subject for brief' );
+		}
+		$payload['content_mode'] = self::get_content_mode_for_run( $payload );
+		if ( self::is_news_rss_mode_run( $payload ) ) {
+			$json = self::build_news_rss_brief( $subject, $category );
+			$payload['brief'] = $json;
+			$payload['category'] = $category;
+			$payload['format'] = 'news_explainer';
+			$payload['layout_profile'] = 'news_rss';
+			$payload['intent'] = 'NEWS_RSS';
+			$payload['feature_block'] = 'none';
+			$payload['section_set'] = $json['structure_plan'];
+			$payload['risk_flags'] = [];
+			$payload['chosen_blocks'] = [];
+			$payload['optional_modules'] = [];
+			$payload['component_budget'] = 0;
+			$payload['outline_fingerprint'] = self::outline_fingerprint( $json['structure_plan'] );
+			$payload['similarity_blocked'] = false;
+			$payload['style_profile_id'] = null;
+			$payload['style_profile'] = null;
+			$payload['brief_title_guard'] = [
+				'reject' => false,
+				'similarity' => 1,
+				'title' => $json['title'],
+				'subject_anchor' => $subject,
+			];
+			$payload['enable_edit_pass_v2'] = false;
+			$payload['news_rss_mode'] = true;
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'build_brief' );
+			self::schedule_next( $run_id, self::is_pipeline_v2_run( $run, $payload ) ? 'prewrite_gate' : 'research_pack' );
+			self::record_title_history( $json['title'] ?? '' );
+			$elapsed = $timer();
+			Logger::log( $run_id, 'build_brief', 'end duration=' . $elapsed . 'ms intent=NEWS_RSS deterministic=1 sections=' . count( $json['structure_plan'] ), 'info' );
+			return;
 		}
 
 		// ── Spec-driven only (no template/subtopic pools) ──
@@ -2207,8 +2256,7 @@ final class Steps {
 
 		$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 		$tokens_out = $out['usage']['completion_tokens'] ?? 0;
-		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
-		self::record_token_usage( $run_id, 'build_brief', $tokens_in, $tokens_out );
+		self::record_llm_metrics( $run_id, 'build_brief', $tokens_in, $tokens_out, (string) ( $out['model'] ?? 'economy' ) );
 
 		$payload = self::get_run_payload( $run_id );
 		$payload['brief']    = $json;
@@ -2258,20 +2306,44 @@ final class Steps {
 			$mode = (string) Settings::get( 'pg_content_mode', 'news' );
 		}
 		$mode = strtolower( trim( $mode ) );
-		if ( ! in_array( $mode, [ 'news', 'evergreen' ], true ) ) {
+		if ( ! in_array( $mode, [ 'news', 'news_rss', 'evergreen' ], true ) ) {
 			$mode = 'news';
+		}
+		if ( $mode === 'news' && self::is_news_rss_category( (string) ( $payload['category'] ?? '' ) ) ) {
+			$mode = 'news_rss';
 		}
 		return $mode;
 	}
 
 	private static function is_news_mode_run( $payload ) {
-		return self::get_content_mode_for_run( $payload ) === 'news';
+		return in_array( self::get_content_mode_for_run( $payload ), [ 'news', 'news_rss' ], true );
+	}
+
+	private static function is_news_rss_mode_run( $payload ) {
+		return self::get_content_mode_for_run( $payload ) === 'news_rss';
+	}
+
+	private static function is_news_rss_category( $category ) {
+		$category = strtolower( trim( (string) $category ) );
+		return in_array( $category, self::NEWS_RSS_CATEGORIES, true );
 	}
 
 	private static function get_news_word_bounds() {
 		$min = max( 200, (int) Settings::get( 'pg_news_word_min', 600 ) );
 		$max = max( $min + 50, (int) Settings::get( 'pg_news_word_max', 900 ) );
 		return [ $min, $max ];
+	}
+
+	private static function count_words_unicode( $text ) {
+		$text = html_entity_decode( strip_tags( (string) $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$count = str_word_count( $text );
+		if ( $count > 0 ) {
+			return $count;
+		}
+		if ( preg_match_all( '/[\p{L}\p{N}]+/u', $text, $m ) ) {
+			return count( $m[0] );
+		}
+		return 0;
 	}
 
 	private static function normalize_model_key( $key, $fallback = 'economy' ) {
@@ -2297,6 +2369,178 @@ final class Steps {
 			$subject = trim( (string) $fallback );
 		}
 		return $subject;
+	}
+
+	private static function build_news_rss_spec( $subject ) {
+		return [
+			'persona'               => 'Cititor care cauta explicatii factuale, pe surse.',
+			'situation'             => (string) $subject,
+			'pain'                  => 'Flux de informatii fragmentat sau contradictoriu.',
+			'stake'                 => 'Interpretare gresita a evenimentului curent.',
+			'deliverable_type'      => 'news_explainer',
+			'deliverable_items'     => [],
+			'must_include_sections' => [
+				'Ce s-a intamplat (rezumat)',
+				'Ce spun sursele (fapte + atribuiri)',
+				'Context',
+				'Ce nu e clar inca',
+				'De ce conteaza',
+				'Surse',
+			],
+			'do_not_cover'          => [ 'speculatii fara sursa', 'sfaturi generice de tip evergreen' ],
+		];
+	}
+
+	private static function build_news_rss_brief( $subject, $category ) {
+		list( $word_min, $word_max ) = self::get_news_word_bounds();
+		$subject = trim( (string) $subject );
+		$title = $subject !== '' ? $subject : 'Analiza pe surse a evenimentului';
+		return [
+			'title'                 => self::utf8_clean( $title ),
+			'subtitle'              => 'Explicatie factuala, bazata pe surse verificabile.',
+			'angle'                 => 'news_explainer',
+			'audience'              => 'Public larg RO',
+			'format'                => 'news_explainer',
+			'intent'                => 'NEWS_RSS',
+			'structure_plan'        => [
+				'Ce s-a intamplat (rezumat)',
+				'Ce spun sursele (fapte + atribuiri)',
+				'Context',
+				'Ce nu e clar inca',
+				'De ce conteaza',
+				'Surse',
+			],
+			'outline'               => [
+				'Ce s-a intamplat (rezumat)',
+				'Ce spun sursele (fapte + atribuiri)',
+				'Context',
+				'Ce nu e clar inca',
+				'De ce conteaza',
+				'Surse',
+			],
+			'optional_modules'      => [],
+			'component_budget'      => 0,
+			'target_word_count'     => min( $word_max, max( $word_min, 760 ) ),
+			'risk_flags'            => [],
+			'tldr_points'           => [],
+			'micro_scenarios'       => [],
+			'image_query'           => 'breaking news analysis',
+			'keywords'              => array_values( array_unique( array_filter( [ $category, 'surse', 'context' ] ) ) ),
+			'hook_variants'         => [],
+			'news_rss_mode'         => true,
+		];
+	}
+
+	private static function record_llm_metrics( $run_id, $step_name, $tokens_in, $tokens_out, $model_name ) {
+		$tokens_in = max( 0, (int) $tokens_in );
+		$tokens_out = max( 0, (int) $tokens_out );
+		$model_name = trim( (string) $model_name );
+		$estimated = CostMeter::record_model_usage( $run_id, $model_name !== '' ? $model_name : 'unknown', $tokens_in, $tokens_out );
+		self::record_token_usage( $run_id, $step_name, $tokens_in, $tokens_out );
+
+		$payload = self::get_run_payload( $run_id );
+		if ( ! is_array( $payload['llm_costs'] ?? null ) ) {
+			$payload['llm_costs'] = [];
+		}
+		$payload['llm_costs'][ $step_name ] = [
+			'model_name'         => $model_name,
+			'input_tokens'       => $tokens_in,
+			'output_tokens'      => $tokens_out,
+			'estimated_cost_usd' => $estimated,
+		];
+		self::set_run_payload( $run_id, $payload );
+		return $estimated;
+	}
+
+	private static function detect_english_artifacts( $text ) {
+		$text = (string) $text;
+		$patterns = [
+			'/\bbefore you continue\b/i',
+			'/\bclick here\b/i',
+			'/\bterms and conditions\b/i',
+			'/\bread more\b/i',
+		];
+		$hits = [];
+		foreach ( $patterns as $pattern ) {
+			if ( preg_match( $pattern, $text, $m ) ) {
+				$hits[] = (string) ( $m[0] ?? '' );
+			}
+		}
+		return array_values( array_unique( array_filter( $hits ) ) );
+	}
+
+	private static function normalize_overlap_text( $text ) {
+		$text = Text::normalize_utf8( (string) $text );
+		$text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		if ( function_exists( 'mb_strtolower' ) ) {
+			$text = mb_strtolower( $text, 'UTF-8' );
+		} else {
+			$text = strtolower( $text );
+		}
+		$text = preg_replace( '/https?:\/\/\S+/u', ' ', $text );
+		$text = preg_replace( '/[^\p{L}\p{N}\s]+/u', ' ', $text );
+		$text = preg_replace( '/\s+/u', ' ', $text );
+		return trim( (string) $text );
+	}
+
+	private static function find_source_sentence_overlaps( $content_html, array $sources, $min_words = 13 ) {
+		$plain = html_entity_decode( strip_tags( (string) $content_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$sentences = preg_split( '/(?<=[\.\!\?])\s+/u', $plain );
+		if ( ! is_array( $sentences ) || empty( $sentences ) ) {
+			return [];
+		}
+
+		$source_blobs = [];
+		foreach ( array_values( $sources ) as $idx => $source ) {
+			$src_text = (string) ( $source['full_text'] ?? ( $source['text'] ?? ( $source['excerpt'] ?? '' ) ) );
+			$src_norm = self::normalize_overlap_text( $src_text );
+			if ( $src_norm === '' ) {
+				continue;
+			}
+			$source_blobs[] = [
+				'index' => (int) $idx,
+				'text'  => $src_norm,
+			];
+		}
+		if ( empty( $source_blobs ) ) {
+			return [];
+		}
+
+		$overlaps = [];
+		$seen = [];
+		foreach ( $sentences as $sentence ) {
+			$sentence = trim( (string) $sentence );
+			if ( $sentence === '' ) {
+				continue;
+			}
+			$word_count = self::count_words_unicode( $sentence );
+			if ( $word_count < (int) $min_words ) {
+				continue;
+			}
+			if ( $word_count <= 20 && preg_match( '/[„”“"\'«»]/u', $sentence ) ) {
+				continue; // Allow short attributed quotes.
+			}
+			$sentence_norm = self::normalize_overlap_text( $sentence );
+			if ( $sentence_norm === '' || isset( $seen[ $sentence_norm ] ) ) {
+				continue;
+			}
+			$seen[ $sentence_norm ] = true;
+			foreach ( $source_blobs as $blob ) {
+				if ( strpos( $blob['text'], $sentence_norm ) !== false ) {
+					$overlaps[] = [
+						'sentence'     => $sentence,
+						'source_index' => (int) $blob['index'],
+						'word_count'   => $word_count,
+					];
+					break;
+				}
+			}
+			if ( count( $overlaps ) >= 5 ) {
+				break;
+			}
+		}
+
+		return $overlaps;
 	}
 
 	private static function get_post_research_step( $run, $payload ) {
@@ -2383,8 +2627,7 @@ final class Steps {
 			if ( empty( $out['error'] ) ) {
 				$tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
 				$tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
-				CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
-				self::record_token_usage( $run_id, 'prewrite_gate', $tokens_in, $tokens_out );
+				self::record_llm_metrics( $run_id, 'prewrite_gate', $tokens_in, $tokens_out, (string) ( $out['model'] ?? 'economy' ) );
 				$json = self::parse_brief_json( (string) ( $out['content'] ?? '' ) );
 				if ( is_array( $json ) ) {
 					if ( ! empty( $json['structure_plan'] ) && empty( $json['outline'] ) ) {
@@ -2425,11 +2668,74 @@ final class Steps {
 		$model_key = $content_mode === 'news'
 			? self::normalize_model_key( (string) Settings::get( 'pg_news_model_polish', 'economy' ), 'economy' )
 			: 'premium';
-		$cost_rate = $model_key === 'premium' ? 0.01 : 0.001;
 		$title = (string) ( $brief['title'] ?? $subject_anchor );
 		$outline = is_array( $brief['outline'] ?? null ) ? $brief['outline'] : ( is_array( $brief['structure_plan'] ?? null ) ? $brief['structure_plan'] : [] );
 		if ( empty( $outline ) ) {
 			$outline = [ 'Context', 'Ce verifici', 'Ce NU afirmam', 'Concluzie' ];
+		}
+		$is_news_rss = self::is_news_rss_mode_run( $payload );
+		if ( $is_news_rss ) {
+			list( $word_min, $word_max ) = self::get_news_word_bounds();
+			$sources = is_array( $payload['source_pack']['sources'] ?? null ) ? $payload['source_pack']['sources'] : [];
+			$fact_pack = is_array( $payload['fact_pack'] ?? null ) ? $payload['fact_pack'] : [];
+			$source_lines = [];
+			foreach ( $sources as $idx => $source ) {
+				$outlet = trim( (string) ( $source['outlet'] ?? ( $source['publisher'] ?? '' ) ) );
+				$url = trim( (string) ( $source['url'] ?? '' ) );
+				if ( $url === '' ) {
+					continue;
+				}
+				$source_lines[] = ( $idx + 1 ) . '. ' . ( $outlet !== '' ? $outlet : 'Sursa' ) . ' - ' . $url;
+			}
+			$model_key = self::normalize_model_key( (string) Settings::get( 'pg_news_model_write', 'premium' ), 'premium' );
+			$prompt = "Scrie articol HTML in limba romana, 100% bazat pe fact_pack + surse. Lungime: {$word_min}-{$word_max} cuvinte.\n";
+			$prompt .= "Subiect: {$subject_anchor}\nTitlu: {$title}\n";
+			$prompt .= "Reguli hard:\n";
+			$prompt .= "- Nu inventa fapte, cifre, date, citate, entitati.\n";
+			$prompt .= "- Daca informatia nu e confirmata, formuleaza explicit ca incertitudine.\n";
+			$prompt .= "- Foloseste numai limba romana. Fara fragmente in engleza.\n";
+			$prompt .= "- Foloseste diacritice UTF-8 (ș ț ă â î), nu entitati HTML numerice.\n";
+			$prompt .= "- Nu include: Before you continue, MICRO, checklist generic, duplicate heading-uri.\n";
+			$prompt .= "- Max 2 citate scurte (<=20 cuvinte), cu atribuire.\n";
+			$prompt .= "Structura obligatorie H2:\n";
+			$prompt .= "1) Ce s-a întâmplat (rezumat)\n";
+			$prompt .= "2) Ce spun sursele (fapte + atribuiri)\n";
+			$prompt .= "3) Context\n";
+			$prompt .= "4) Ce nu e clar încă\n";
+			$prompt .= "5) De ce contează\n";
+			$prompt .= "6) Surse\n";
+			$prompt .= "In sectiunea Surse include EXACT linkurile de mai jos, fiecare o singura data:\n" . implode( "\n", $source_lines ) . "\n";
+			$prompt .= "FACT_PACK JSON:\n" . wp_json_encode( $fact_pack ) . "\n";
+			$prompt .= "Returneaza DOAR HTML complet in <article class=\"pg-article\">...</article>.\n";
+
+			Logger::log( $run_id, 'write_excerpt', 'start model=' . $model_key . ' mode=news_rss safe_mode=' . ( $safe_mode ? 'yes' : 'no' ), 'info' );
+			$out = OpenAI::completion( [ [ 'role' => 'user', 'content' => $prompt ] ], $model_key, 2800, 180, [ 'run_id' => $run_id, 'step' => 'write_excerpt' ] );
+			if ( ! empty( $out['error'] ) ) {
+				throw new \Exception( 'write_excerpt error: ' . $out['error'] );
+			}
+			$tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
+			$tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
+			self::record_llm_metrics( $run_id, 'write_excerpt', $tokens_in, $tokens_out, (string) ( $out['model'] ?? $model_key ) );
+			$content = self::strip_code_block_wrapper( (string) ( $out['content'] ?? '' ) );
+			$content = self::apply_news_deterministic_fixes(
+				$content,
+				$payload,
+				[
+					'brief'      => $brief,
+					'category'   => $category,
+					'section_set'=> $payload['section_set'] ?? [],
+					'risk_flags' => $payload['risk_flags'] ?? [],
+				]
+			);
+			$content = self::utf8_clean( $content );
+			$payload['content'] = $content;
+			$payload['excerpt_html'] = $content;
+			$payload['title'] = self::utf8_clean( $title );
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'write_excerpt' );
+			self::schedule_next( $run_id, 'value_precheck' );
+			Logger::log( $run_id, 'write_excerpt', 'end tokens_in=' . $tokens_in . ' tokens_out=' . $tokens_out . ' output_chars=' . strlen( $content ) . ' mode=news_rss', 'info' );
+			return;
 		}
 
 		$mode = self::get_content_mode_for_run( $payload );
@@ -2469,8 +2775,7 @@ final class Steps {
 		}
 		$tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
 		$tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
-		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, $model_key === 'premium' ? 0.01 : 0.001 );
-		self::record_token_usage( $run_id, 'write_excerpt', $tokens_in, $tokens_out );
+		self::record_llm_metrics( $run_id, 'write_excerpt', $tokens_in, $tokens_out, (string) ( $out['model'] ?? $model_key ) );
 		$excerpt = self::strip_code_block_wrapper( (string) ( $out['content'] ?? '' ) );
 		$ensured = SectionMarkerHelper::ensure_markers( $excerpt, $category, true );
 		$excerpt = (string) ( $ensured['html'] ?? $excerpt );
@@ -2502,6 +2807,12 @@ final class Steps {
 
 	private static function step_excerpt_gate( $run_id, $run ) {
 		$payload = self::get_run_payload( $run_id );
+		if ( self::is_news_rss_mode_run( $payload ) ) {
+			self::mark_step_done( $run_id, 'excerpt_gate' );
+			self::schedule_next( $run_id, 'value_precheck' );
+			Logger::log( $run_id, 'excerpt_gate', 'PASS mode=news_rss (bypassed)', 'info' );
+			return;
+		}
 		$excerpt = (string) ( $payload['excerpt_html'] ?? '' );
 		if ( trim( $excerpt ) === '' ) {
 			throw new \Exception( 'Missing excerpt_html for excerpt_gate.' );
@@ -2609,6 +2920,32 @@ final class Steps {
 	private static function step_expand_draft( $run_id, $run ) {
 		$payload = self::get_run_payload( $run_id );
 		$payload['content_mode'] = self::get_content_mode_for_run( $payload );
+		if ( self::is_news_rss_mode_run( $payload ) ) {
+			$current = (string) ( $payload['content'] ?? '' );
+			if ( trim( $current ) === '' ) {
+				$current = (string) ( $payload['excerpt_html'] ?? '' );
+			}
+			if ( trim( $current ) === '' ) {
+				throw new \Exception( 'Missing content for expand_draft in news_rss mode.' );
+			}
+			$payload['content'] = self::utf8_clean(
+				self::apply_news_deterministic_fixes(
+					$current,
+					$payload,
+					[
+						'brief'      => (array) ( $payload['brief'] ?? [] ),
+						'category'   => (string) ( $payload['category'] ?? '' ),
+						'section_set'=> (array) ( $payload['section_set'] ?? [] ),
+						'risk_flags' => (array) ( $payload['risk_flags'] ?? [] ),
+					]
+				)
+			);
+			self::set_run_payload( $run_id, $payload );
+			self::mark_step_done( $run_id, 'expand_draft' );
+			self::schedule_next( $run_id, 'value_precheck' );
+			Logger::log( $run_id, 'expand_draft', 'skipped_llm mode=news_rss', 'info' );
+			return;
+		}
 		$excerpt = (string) ( $payload['excerpt_html'] ?? '' );
 		if ( trim( $excerpt ) === '' ) {
 			throw new \Exception( 'Missing excerpt_html for expand_draft.' );
@@ -2656,17 +2993,37 @@ final class Steps {
 		}
 		$tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
 		$tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
-		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, $model_key === 'premium' ? 0.01 : 0.001 );
-		self::record_token_usage( $run_id, 'expand_draft', $tokens_in, $tokens_out );
+		self::record_llm_metrics( $run_id, 'expand_draft', $tokens_in, $tokens_out, (string) ( $out['model'] ?? $model_key ) );
 
 		$content = self::strip_code_block_wrapper( (string) ( $out['content'] ?? '' ) );
 		$ensured = SectionMarkerHelper::ensure_markers( $content, $category, true );
 		$content = (string) ( $ensured['html'] ?? $content );
 		if ( $mode === 'news' ) {
-			$content = self::ensure_news_sources_section( $content, (array) ( $payload['source_pack']['sources'] ?? [] ) );
+			$content = self::apply_news_deterministic_fixes(
+				$content,
+				$payload,
+				[
+					'brief'      => $brief,
+					'category'   => $category,
+					'section_set'=> $payload['section_set'] ?? [],
+					'risk_flags' => $payload['risk_flags'] ?? [],
+				]
+			);
 		}
 		if ( (bool) Settings::get( 'enable_dom_postprocess', true ) ) {
 			$content = self::normalize_html_contract( $content, [ 'brief' => $brief, 'category' => $category, 'section_set' => $payload['section_set'] ?? [], 'risk_flags' => $payload['risk_flags'] ?? [] ] );
+		}
+		if ( $mode === 'news' ) {
+			$content = self::apply_news_deterministic_fixes(
+				$content,
+				$payload,
+				[
+					'brief'      => $brief,
+					'category'   => $category,
+					'section_set'=> $payload['section_set'] ?? [],
+					'risk_flags' => $payload['risk_flags'] ?? [],
+				]
+			);
 		}
 		$payload['content'] = self::utf8_clean( $content );
 		$payload['title'] = self::utf8_clean( (string) ( $brief['title'] ?? $subject_anchor ) );
@@ -2684,7 +3041,8 @@ final class Steps {
 		}
 		$plain_text = html_entity_decode( strip_tags( $content_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		$category = (string) ( $payload['category'] ?? 'actualitate' );
-		$issues = self::validate_style_and_structure( $content_html, $plain_text, $category );
+		$mode = self::get_content_mode_for_run( $payload );
+		$issues = self::validate_style_and_structure( $content_html, $plain_text, $category, $mode );
 		$payload['gate_results'] = is_array( $payload['gate_results'] ?? null ) ? $payload['gate_results'] : [];
 		$payload['gate_results']['value_precheck'] = [
 			'ok'     => empty( $issues ),
@@ -2707,13 +3065,12 @@ final class Steps {
 			Logger::log( $run_id, 'value_precheck', 'FAIL issues=' . implode( '; ', array_map( function( $i ) { return (string) ( $i['message'] ?? '' ); }, $issues ) ), 'warning' );
 			return;
 		}
-		$mode = self::get_content_mode_for_run( $payload );
-		if ( $mode === 'news' ) {
+		if ( self::is_news_mode_run( $payload ) ) {
 			$payload = self::maybe_apply_news_polish( $run_id, $payload, $content_html, $plain_text );
 		}
 		self::set_run_payload( $run_id, $payload );
 		self::mark_step_done( $run_id, 'value_precheck' );
-		if ( $mode === 'news' ) {
+		if ( self::is_news_mode_run( $payload ) ) {
 			self::schedule_next( $run_id, 'value_gate' );
 		} elseif ( self::is_pipeline_v2_run( $run, $payload ) && self::is_edit_pass_enabled_for_run( $payload ) ) {
 			self::schedule_next( $run_id, 'edit_pass' );
@@ -2729,6 +3086,9 @@ final class Steps {
 		$plain_text = (string) $plain_text;
 		if ( strpos( $html, '�' ) !== false || strpos( $plain_text, '�' ) !== false ) {
 			$issues[] = 'replacement_char';
+		}
+		if ( preg_match( '/&\d{2,5};/', $html ) ) {
+			$issues[] = 'malformed_numeric_entity';
 		}
 		if ( preg_match( '/\.\./', $plain_text ) ) {
 			$issues[] = 'double_dot';
@@ -2769,9 +3129,27 @@ final class Steps {
 		}
 		$tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
 		$tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
-		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, $model_key === 'premium' ? 0.01 : 0.001 );
-		self::record_token_usage( $run_id, 'value_precheck_polish', $tokens_in, $tokens_out );
+		self::record_llm_metrics( $run_id, 'value_precheck_polish', $tokens_in, $tokens_out, (string) ( $out['model'] ?? $model_key ) );
 		$clean = self::strip_code_block_wrapper( (string) ( $out['content'] ?? '' ) );
+		$clean = self::normalize_html_contract(
+			$clean,
+			[
+				'brief'      => (array) ( $payload['brief'] ?? [] ),
+				'category'   => (string) ( $payload['category'] ?? '' ),
+				'section_set'=> (array) ( $payload['section_set'] ?? [] ),
+				'risk_flags' => (array) ( $payload['risk_flags'] ?? [] ),
+			]
+		);
+		$clean = self::apply_news_deterministic_fixes(
+			$clean,
+			$payload,
+			[
+				'brief'      => (array) ( $payload['brief'] ?? [] ),
+				'category'   => (string) ( $payload['category'] ?? '' ),
+				'section_set'=> (array) ( $payload['section_set'] ?? [] ),
+				'risk_flags' => (array) ( $payload['risk_flags'] ?? [] ),
+			]
+		);
 		$payload['content'] = self::utf8_clean( $clean );
 		$payload['news_polish'] = [
 			'issues'     => $issues,
@@ -2790,11 +3168,14 @@ final class Steps {
 			if ( $url === '' ) {
 				continue;
 			}
-			$title = trim( (string) ( $source['title'] ?? '' ) );
-			if ( $title === '' ) {
-				$title = $url;
+			$outlet = trim( (string) ( $source['outlet'] ?? ( $source['publisher'] ?? '' ) ) );
+			if ( $outlet === '' ) {
+				$outlet = trim( (string) ( $source['title'] ?? '' ) );
 			}
-			$items[] = '<li><a href="' . esc_url( $url ) . '" rel="nofollow noopener" target="_blank">' . esc_html( $title ) . '</a></li>';
+			if ( $outlet === '' ) {
+				$outlet = parse_url( $url, PHP_URL_HOST ) ?: $url;
+			}
+			$items[] = '<li><span class="pg-source-outlet">' . esc_html( $outlet ) . '</span>: <a href="' . esc_url( $url ) . '" rel="nofollow noopener" target="_blank">' . esc_html( $url ) . '</a></li>';
 		}
 		if ( empty( $items ) ) {
 			return '';
@@ -2811,15 +3192,102 @@ final class Steps {
 		if ( $sources_block === '' ) {
 			return $html;
 		}
-		if ( preg_match( '/<h[2-3][^>]*>\s*Surse\s*<\/h[2-3]>/iu', $html ) ) {
-			if ( preg_match( '/<a\s+[^>]*href=/iu', $html ) ) {
-				return $html;
-			}
-		}
+		// Remove known English artifact blocks and all existing "Surse" sections.
+		$html = preg_replace( '/<h[1-3][^>]*>\s*Before you continue\s*<\/h[1-3]>[\s\S]*?(?=<h[1-3]\b[^>]*>|<\/article>|$)/iu', '', $html );
+		$html = preg_replace( '/<h[2-3][^>]*>\s*Surse\s*<\/h[2-3]>[\s\S]*?(?=<h[2-3]\b[^>]*>|<\/article>|$)/iu', '', $html );
+		$html = trim( (string) $html );
 		if ( stripos( $html, '</article>' ) !== false ) {
-			return preg_replace( '/<\/article>/i', "\n" . $sources_block . "\n</article>", $html, 1 );
+			$updated = preg_replace( '/<\/article>/i', "\n" . $sources_block . "\n</article>", $html, 1 );
+			return is_string( $updated ) ? $updated : ( $html . "\n" . $sources_block . "\n" );
 		}
 		return rtrim( $html ) . "\n\n" . $sources_block . "\n";
+	}
+
+	private static function repair_html_delimiters( $html ) {
+		$html = is_string( $html ) ? $html : '';
+		if ( trim( $html ) === '' ) {
+			return $html;
+		}
+		if ( substr_count( $html, '<' ) === substr_count( $html, '>' ) ) {
+			return $html;
+		}
+		if ( ! class_exists( '\DOMDocument' ) ) {
+			return $html;
+		}
+		$doc = new \DOMDocument();
+		$prev = libxml_use_internal_errors( true );
+		$loaded = $doc->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $prev );
+		if ( ! $loaded ) {
+			return $html;
+		}
+		$fixed = $doc->saveHTML();
+		if ( ! is_string( $fixed ) || trim( $fixed ) === '' ) {
+			return $html;
+		}
+		if ( preg_match( '/<article\b[^>]*>[\s\S]*<\/article>/iu', $fixed, $m ) ) {
+			return (string) $m[0];
+		}
+		return $fixed;
+	}
+
+	private static function ensure_news_minimum_word_count( $html, array $payload ) {
+		$html = is_string( $html ) ? $html : '';
+		list( $news_min_words, $news_max_words ) = self::get_news_word_bounds();
+		$current_words = self::count_words_unicode( $html );
+		if ( $current_words >= $news_min_words || $current_words >= $news_max_words ) {
+			return $html;
+		}
+		$needed = max( 0, $news_min_words - $current_words );
+		if ( $needed <= 0 ) {
+			return $html;
+		}
+		$unknowns = array_values( array_filter( array_map( 'trim', (array) ( $payload['fact_pack']['unknowns'] ?? [] ) ) ) );
+		$source_urls = array_values(
+			array_filter(
+				array_map(
+					function( $s ) {
+						return trim( (string) ( $s['url'] ?? '' ) );
+					},
+					(array) ( $payload['source_pack']['sources'] ?? [] )
+				)
+			)
+		);
+		$extra = [];
+		$extra[] = '<p>Pentru acuratete editoriala, informatiile trebuie citite impreuna cu sectiunea Surse, deoarece detaliile pot fi actualizate incremental de fiecare publicatie citata.</p>';
+		if ( ! empty( $unknowns ) ) {
+			$extra[] = '<p>In acest stadiu, raman cateva puncte neconfirmate clar: ' . esc_html( implode( '; ', array_slice( $unknowns, 0, 3 ) ) ) . '.</p>';
+		} else {
+			$extra[] = '<p>Daca apar actualizari oficiale ulterioare, interpretarea poate necesita ajustari, iar cititorii ar trebui sa verifice periodic sursele primare.</p>';
+		}
+		if ( ! empty( $source_urls ) ) {
+			$extra[] = '<p>Pentru verificare rapida, compara cel putin doua materiale din lista de surse si urmareste eventualele diferente de formulare sau cronologie.</p>';
+		}
+		$extra_html = implode( "\n", $extra );
+		if ( stripos( $html, '<h2>Surse</h2>' ) !== false ) {
+			$updated = preg_replace( '/<h2>\s*Surse\s*<\/h2>/iu', $extra_html . "\n<h2>Surse</h2>", $html, 1 );
+			if ( is_string( $updated ) && $updated !== '' ) {
+				$html = $updated;
+			}
+		} elseif ( stripos( $html, '</article>' ) !== false ) {
+			$html = preg_replace( '/<\/article>/i', "\n" . $extra_html . "\n</article>", $html, 1 );
+		} else {
+			$html .= "\n" . $extra_html;
+		}
+		return $html;
+	}
+
+	private static function apply_news_deterministic_fixes( $html, array $payload, array $context = [] ) {
+		$html = preg_replace( '/\bBefore you continue\b/iu', '', (string) $html );
+		$html = self::ensure_news_sources_section( $html, (array) ( $payload['source_pack']['sources'] ?? [] ) );
+		$html = self::ensure_news_minimum_word_count( $html, $payload );
+		$html = self::repair_html_delimiters( $html );
+		if ( (bool) Settings::get( 'enable_dom_postprocess', true ) ) {
+			$html = self::normalize_html_contract( $html, $context );
+		}
+		$html = self::ensure_news_sources_section( $html, (array) ( $payload['source_pack']['sources'] ?? [] ) );
+		return $html;
 	}
 
 	private static function step_source_pack( $run_id, $run ) {
@@ -2895,17 +3363,16 @@ final class Steps {
 		$tokens_in = (int) ( $usage['prompt_tokens'] ?? 0 );
 		$tokens_out = (int) ( $usage['completion_tokens'] ?? 0 );
 		if ( $tokens_in > 0 || $tokens_out > 0 ) {
-			CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
-			self::record_token_usage( $run_id, 'fact_pack', $tokens_in, $tokens_out );
+			self::record_llm_metrics( $run_id, 'fact_pack', $tokens_in, $tokens_out, (string) ( $fact_result['model'] ?? 'economy' ) );
 		}
 
 		$fact_pack = is_array( $fact_result['fact_pack'] ?? null ) ? $fact_result['fact_pack'] : [];
 		$payload['fact_pack'] = $fact_pack;
 		$payload['fact_pack_issues'] = (array) ( $fact_result['issues'] ?? [] );
 		$payload['fact_pack_stats'] = [
-			'facts'    => count( (array) ( $fact_pack['bullet_facts'] ?? [] ) ),
+			'facts'    => count( (array) ( $fact_pack['key_facts'] ?? ( $fact_pack['bullet_facts'] ?? [] ) ) ),
 			'numbers'  => count( (array) ( $fact_pack['numbers'] ?? [] ) ),
-			'unknowns' => count( (array) ( $fact_pack['unknowns'] ?? [] ) ),
+			'unknowns' => count( (array) ( $fact_pack['open_questions'] ?? ( $fact_pack['unknowns'] ?? [] ) ) ),
 		];
 
 		if ( empty( $fact_result['ok'] ) ) {
@@ -2933,7 +3400,7 @@ final class Steps {
 					}
 					return (string) $f;
 				},
-				(array) ( $fact_pack['bullet_facts'] ?? [] )
+				(array) ( $fact_pack['key_facts'] ?? ( $fact_pack['bullet_facts'] ?? [] ) )
 			),
 			'do_dont'                   => [ 'do' => [], 'dont' => [] ],
 			'suggested_micro_scenarios' => [],
@@ -3118,8 +3585,7 @@ final class Steps {
 		$rp_tokens_in = (int) ( $out['usage']['prompt_tokens'] ?? 0 );
 		$rp_tokens_out = (int) ( $out['usage']['completion_tokens'] ?? 0 );
 		if ( $rp_tokens_in > 0 || $rp_tokens_out > 0 ) {
-			CostMeter::record_cost( $run_id, $rp_tokens_in, $rp_tokens_out, 0.001 );
-			self::record_token_usage( $run_id, 'research_pack', $rp_tokens_in, $rp_tokens_out );
+			self::record_llm_metrics( $run_id, 'research_pack', $rp_tokens_in, $rp_tokens_out, (string) ( $out['model'] ?? 'research' ) );
 		}
 
 		$json = self::parse_research_pack_json( $out['content'] );
@@ -3802,8 +4268,7 @@ final class Steps {
 		}
 		$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 		$tokens_out = $out['usage']['completion_tokens'] ?? 0;
-		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.01 );
-		self::record_token_usage( $run_id, 'write_draft', $tokens_in, $tokens_out );
+		self::record_llm_metrics( $run_id, 'write_draft', $tokens_in, $tokens_out, (string) ( $out['model'] ?? 'premium' ) );
 		$content = self::strip_code_block_wrapper( $out['content'] );
 
 		// Run DOM post-processor immediately after draft.
@@ -3934,8 +4399,7 @@ final class Steps {
 		}
 		$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 		$tokens_out = $out['usage']['completion_tokens'] ?? 0;
-		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, $cost_rate );
-		self::record_token_usage( $run_id, 'edit_pass', $tokens_in, $tokens_out );
+		self::record_llm_metrics( $run_id, 'edit_pass', $tokens_in, $tokens_out, (string) ( $out['model'] ?? $model_key ) );
 		$clean = self::strip_code_block_wrapper( $out['content'] );
 		if ( (bool) Settings::get( 'enable_dom_postprocess', true ) ) {
 			$clean = self::normalize_html_contract( $clean, [ 'brief' => $brief, 'category' => $category, 'section_set' => $section_set, 'risk_flags' => $payload['risk_flags'] ?? [] ] );
@@ -3992,14 +4456,25 @@ final class Steps {
 		$spec = $payload['spec'] ?? null;
 		$category = $payload['category'] ?? 'curatenie';
 		$content_mode = self::get_content_mode_for_run( $payload );
-		$is_news_mode = ( $content_mode === 'news' );
+		$is_news_mode = self::is_news_mode_run( $payload );
 		$issues = [];
 
-		// (1) Section "Când NU funcționează" or synonyms
-		$when_not_ok = preg_match( '/<(h[2-3]|[p])\b[^>]*>([^<]*(?:când\s+(?:să\s+)?NU\s+funcționează|limitări|capcane|nu\s+funcționează|când\s+nu\s+e\s+potrivit))/iu', $content_html )
-			|| preg_match( '/\b(când\s+(?:să\s+)?NU\s+funcționează|limitări|capcane)\b/iu', $plain_text );
-		if ( ! $when_not_ok ) {
-			$issues[] = [ 'type' => 'value', 'message' => 'Lipsește secțiunea sau mențiunea „Când NU funcționează” / limitări / capcane.' ];
+		// (1) Limitations section:
+		// required in evergreen mode, soft-only in news mode where "Ce nu e clar inca"
+		// and explicit unknowns are acceptable equivalents.
+		$when_not_ok = false;
+		if ( $is_news_mode ) {
+			$when_not_ok = preg_match( '/<(h[2-3]|[p])\b[^>]*>([^<]*(?:ce\s+nu\s+e\s+clar(?:\s+inca)?|puncte\s+neconfirmate|limitari|capcane|cand\s+nu\s+func))/iu', $content_html )
+				|| preg_match( '/\b(ce\s+nu\s+e\s+clar(?:\s+inca)?|puncte\s+neconfirmate|neconfirmat(?:e)?|limitari|capcane|cand\s+nu\s+func)\b/iu', $plain_text );
+			if ( ! $when_not_ok ) {
+				Logger::log( $run_id, 'value_gate', 'soft_warning: news mode has no explicit limitations/unknowns phrasing', 'info' );
+			}
+		} else {
+			$when_not_ok = preg_match( '/<(h[2-3]|[p])\b[^>]*>([^<]*(?:c[aăâ]nd\s+(?:s[aă]\s+)?nu\s+func(?:t|ț)ioneaz[aă]|limit[aă]ri|capcane|nu\s+func(?:t|ț)ioneaz[aă]|c[aăâ]nd\s+nu\s+e\s+potrivit))/iu', $content_html )
+				|| preg_match( '/\b(c[aăâ]nd\s+(?:s[aă]\s+)?nu\s+func(?:t|ț)ioneaz[aă]|limit[aă]ri|capcane)\b/iu', $plain_text );
+			if ( ! $when_not_ok ) {
+				$issues[] = [ 'type' => 'value', 'code' => 'LIMITATIONS_SECTION_MISSING', 'message' => 'Lipseste sectiunea sau mentiunea "Cand NU functioneaza" / limitari / capcane.' ];
+			}
 		}
 
 		// (2) Deliverable by spec type (only when spec exists)
@@ -4046,7 +4521,7 @@ final class Steps {
 		}
 
 		// Style/structure baseline (value_gate uses higher bar: min 5 micro)
-		$style_issues = self::validate_style_and_structure( $content_html, $plain_text, $category );
+		$style_issues = self::validate_style_and_structure( $content_html, $plain_text, $category, $content_mode );
 		$micro_ok = $min_micro_value_gate === 0 ? true : ( $micro_count >= $min_micro_value_gate );
 		foreach ( $style_issues as $si ) {
 			if ( ( $si['type'] ?? '' ) === 'structure' || ( ( $si['type'] ?? '' ) === 'style_budget' && $micro_ok ) ) {
@@ -4055,7 +4530,7 @@ final class Steps {
 		}
 		if ( $is_news_mode ) {
 			list( $news_min_words, $news_max_words ) = self::get_news_word_bounds();
-			$news_word_count = str_word_count( $plain_text );
+			$news_word_count = self::count_words_unicode( $plain_text );
 			if ( $news_word_count < $news_min_words || $news_word_count > $news_max_words ) {
 				$issues[] = [
 					'type'    => 'value',
@@ -4077,17 +4552,33 @@ final class Steps {
 				(array) ( $payload['source_pack']['sources'] ?? [] )
 			);
 			$source_urls = array_values( array_filter( $source_urls ) );
+			if ( empty( $source_urls ) ) {
+				$issues[] = [
+					'type'    => 'value',
+					'code'    => 'NEWS_SOURCES_EMPTY',
+					'message' => 'NEWS_SOURCES_EMPTY: source_pack este gol.',
+				];
+			}
 			$matched_sources = 0;
+			$content_for_source_match = html_entity_decode( (string) $content_html, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 			foreach ( $source_urls as $source_url ) {
-				if ( strpos( $content_html, $source_url ) !== false ) {
+				if ( strpos( $content_for_source_match, $source_url ) !== false ) {
 					$matched_sources++;
 				}
 			}
-			if ( ! empty( $source_urls ) && $matched_sources < 1 ) {
+			if ( ! empty( $source_urls ) && $matched_sources < 2 ) {
 				$issues[] = [
 					'type'    => 'value',
 					'code'    => 'NEWS_SOURCES_NOT_REFERENCED',
-					'message' => 'NEWS_SOURCES_NOT_REFERENCED: articolul nu include linkurile sursa in sectiunea Surse.',
+					'message' => 'NEWS_SOURCES_NOT_REFERENCED: articolul trebuie sa includa minim 2 linkuri sursa in sectiunea Surse.',
+				];
+			}
+			$english_hits = self::detect_english_artifacts( $plain_text );
+			if ( ! empty( $english_hits ) ) {
+				$issues[] = [
+					'type'    => 'value',
+					'code'    => 'NON_ROMANIAN_ARTIFACT',
+					'message' => 'NON_ROMANIAN_ARTIFACT: expresii in engleza detectate (' . implode( ', ', array_slice( $english_hits, 0, 3 ) ) . ').',
 				];
 			}
 		}
@@ -4096,10 +4587,15 @@ final class Steps {
 		$quality = ValueGateHelper::run_quality_validators( $content_html, $research_pack );
 		if ( empty( $quality['ok'] ) ) {
 			foreach ( (array) ( $quality['issues'] ?? [] ) as $issue ) {
+				$issue_code = (string) ( $issue['code'] ?? '' );
+				if ( $is_news_mode && in_array( $issue_code, [ 'REPETITION_NGRAM', 'REPETITION_PARAGRAPHS' ], true ) ) {
+					Logger::log( $run_id, 'value_gate', 'soft_warning: skipping ' . $issue_code . ' for news mode (qa overlap gate active)', 'warning' );
+					continue;
+				}
 				$issues[] = [
 					'type'      => 'value',
 					'validator' => (string) ( $issue['validator'] ?? 'quality_validator' ),
-					'code'      => (string) ( $issue['code'] ?? 'VALUE_GATE_VALIDATOR_FAIL' ),
+					'code'      => $issue_code !== '' ? $issue_code : 'VALUE_GATE_VALIDATOR_FAIL',
 					'message'   => (string) ( $issue['message'] ?? 'Validator fail' ),
 					'match'     => (string) ( $issue['match'] ?? '' ),
 				];
@@ -4240,8 +4736,7 @@ final class Steps {
 		} else {
 			$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 			$tokens_out = $out['usage']['completion_tokens'] ?? 0;
-			CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
-			self::record_token_usage( $run_id, 'fact_safety', $tokens_in, $tokens_out );
+			self::record_llm_metrics( $run_id, 'fact_safety', $tokens_in, $tokens_out, (string) ( $out['model'] ?? 'economy' ) );
 			$clean = self::strip_code_block_wrapper( $out['content'] );
 			$payload = self::get_run_payload( $run_id );
 			$payload['content'] = $clean;
@@ -4374,8 +4869,7 @@ final class Steps {
 		} else {
 			$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 			$tokens_out_val = $out['usage']['completion_tokens'] ?? 0;
-			CostMeter::record_cost( $run_id, $tokens_in, $tokens_out_val, 0.001 );
-			self::record_token_usage( $run_id, 'safety_rewrite', $tokens_in, $tokens_out_val );
+			self::record_llm_metrics( $run_id, 'safety_rewrite', $tokens_in, $tokens_out_val, (string) ( $out['model'] ?? 'economy' ) );
 			$clean = self::strip_code_block_wrapper( $out['content'] );
 			if ( (bool) Settings::get( 'enable_dom_postprocess', true ) ) {
 				$section_set = $payload['section_set'] ?? [];
@@ -4674,7 +5168,9 @@ final class Steps {
 		$timer = self::start_timer();
 		$payload  = self::get_run_payload( $run_id );
 		$edit_fix_attempts = (int) ( $payload['edit_fix_attempts'] ?? 0 );
-		if ( $edit_fix_attempts >= self::EDIT_FIX_MAX_ATTEMPTS ) {
+		$is_news_mode = self::is_news_mode_run( $payload );
+		$max_edit_fix_attempts = $is_news_mode ? 1 : self::EDIT_FIX_MAX_ATTEMPTS;
+		if ( $edit_fix_attempts >= $max_edit_fix_attempts ) {
 			$reason = 'edit_fix_max_retries_exceeded; last_issues=' . wp_json_encode( $payload['qa_issues'] ?? [] );
 			RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
 			$payload['fail_reason'] = $reason;
@@ -4754,8 +5250,7 @@ final class Steps {
 			}
 			$tokens_in = (int) ( $out_excerpt['usage']['prompt_tokens'] ?? 0 );
 			$tokens_out = (int) ( $out_excerpt['usage']['completion_tokens'] ?? 0 );
-			CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.001 );
-			self::record_token_usage( $run_id, 'edit_fix', $tokens_in, $tokens_out );
+			self::record_llm_metrics( $run_id, 'edit_fix', $tokens_in, $tokens_out, (string) ( $out_excerpt['model'] ?? 'economy' ) );
 			$fixed_excerpt = self::strip_code_block_wrapper( (string) ( $out_excerpt['content'] ?? '' ) );
 			$ensured = SectionMarkerHelper::ensure_markers( $fixed_excerpt, (string) ( $payload['category'] ?? '' ), true );
 			$payload['excerpt_html'] = self::utf8_clean( (string) ( $ensured['html'] ?? $fixed_excerpt ) );
@@ -4826,7 +5321,11 @@ final class Steps {
 			} else {
 				$prompt .= "VALUE GATE (repară lipsuri de miză/deliverable):\n";
 				$prompt .= "- Adaugă un deliverable real (checklist cu ≥6 itemi, sau tabel cu ≥3 rânduri, sau pași „Dacă… atunci…” conform tipului din spec).\n";
-				$prompt .= "- Adaugă o secțiune sau un paragraf clar „Când NU funcționează” (sau „Limitări”/„Capcane”) cu conținut concret.\n";
+				if ( $is_news_mode ) {
+					$prompt .= "- Pentru news, include explicit o sectiune/paragraf de incertitudini: \"Ce nu e clar inca\" (sau \"Limitari\"/\"Capcane\") cu continut concret, fara fapte noi.\n";
+				} else {
+					$prompt .= "- Adaugă o secțiune sau un paragraf clar „Când NU funcționează” (sau „Limitări”/„Capcane”) cu conținut concret.\n";
+				}
 				$prompt .= "- Adaugă micro-detalii (situații concrete, pași, timpuri) și cel puțin 2 numere concrete (minute, lei, grade etc.) în text. Pentru micro-detalii folosește markerul MICRO: la începutul fiecărui bullet (minim 5).\n";
 				$prompt .= "- NU schimba topicul; repară doar lipsurile enumerate mai jos. Păstrează contractul HTML.\n";
 			}
@@ -4851,16 +5350,18 @@ final class Steps {
 		}
 		$prompt .= "\nIssues to fix:\n" . $issues_text . "\n\nReturn ONLY the full HTML content.\n\n---\n\n" . $content_in;
 
-		Logger::log( $run_id, 'edit_fix', 'start model=premium issues=' . substr( $issues_text, 0, 200 ), 'info' );
-		$out = OpenAI::completion( [ [ 'role' => 'user', 'content' => $prompt ] ], 'premium', 4000 );
+		$model_key = $is_news_mode
+			? self::normalize_model_key( (string) Settings::get( 'pg_news_model_polish', 'economy' ), 'economy' )
+			: 'premium';
+		Logger::log( $run_id, 'edit_fix', 'start model=' . $model_key . ' issues=' . substr( $issues_text, 0, 200 ), 'info' );
+		$out = OpenAI::completion( [ [ 'role' => 'user', 'content' => $prompt ] ], $model_key, 4000 );
 		if ( ! empty( $out['error'] ) ) {
 			Logger::log( $run_id, 'edit_fix', 'OpenAI error: ' . $out['error'], 'error' );
 			throw new \Exception( $out['error'] );
 		}
 		$tokens_in = $out['usage']['prompt_tokens'] ?? 0;
 		$tokens_out = $out['usage']['completion_tokens'] ?? 0;
-		CostMeter::record_cost( $run_id, $tokens_in, $tokens_out, 0.01 );
-		self::record_token_usage( $run_id, 'edit_fix', $tokens_in, $tokens_out );
+		self::record_llm_metrics( $run_id, 'edit_fix', $tokens_in, $tokens_out, (string) ( $out['model'] ?? $model_key ) );
 		$clean = self::strip_code_block_wrapper( $out['content'] );
 		$brief = $payload['brief'] ?? [];
 		$section_set = $payload['section_set'] ?? [];
@@ -4871,7 +5372,20 @@ final class Steps {
 		$clean = (string) ( $ensured_markers['html'] ?? $clean );
 		$payload = self::get_run_payload( $run_id );
 		$auto = self::blacklist_autoclean( $clean );
-		$payload['content'] = self::utf8_clean( $auto['content'] );
+		$fixed_content = (string) ( $auto['content'] ?? '' );
+		if ( $is_news_mode ) {
+			$fixed_content = self::apply_news_deterministic_fixes(
+				$fixed_content,
+				$payload,
+				[
+					'brief'      => (array) ( $payload['brief'] ?? [] ),
+					'category'   => (string) ( $payload['category'] ?? '' ),
+					'section_set'=> (array) ( $payload['section_set'] ?? [] ),
+					'risk_flags' => (array) ( $payload['risk_flags'] ?? [] ),
+				]
+			);
+		}
+		$payload['content'] = self::utf8_clean( $fixed_content );
 		$payload['section_markers'] = $ensured_markers['added'] ?? ( $payload['section_markers'] ?? [] );
 		if ( ! empty( $auto['hits'] ) ) {
 			$payload['blacklist_autofixed'] = $auto['hits'];
@@ -4880,7 +5394,7 @@ final class Steps {
 		$payload['last_issues'] = $payload['qa_issues'] ?? [];
 		unset( $payload['qa_issues'] );
 		$payload['edit_fix_attempts'] = $edit_fix_attempts + 1;
-		if ( $payload['edit_fix_attempts'] >= self::EDIT_FIX_MAX_ATTEMPTS ) {
+		if ( $payload['edit_fix_attempts'] > $max_edit_fix_attempts ) {
 			$reason = 'edit_fix_max_retries_exceeded; last_issues=' . wp_json_encode( $payload['last_issues'] ?? [] );
 			RunRepository::set_status( $run_id, 'needs_manual_review', $reason );
 			$payload['fail_reason'] = $reason;
@@ -4894,7 +5408,7 @@ final class Steps {
 		$next_step = $has_value_issue ? 'value_gate' : ( $has_uniqueness_issue ? 'uniqueness_gate' : 'qa_gate' );
 		self::schedule_next( $run_id, $next_step );
 		$elapsed = $timer();
-		Logger::log( $run_id, 'edit_fix', "end duration={$elapsed}ms tokens_in=$tokens_in tokens_out=$tokens_out attempt=" . $payload['edit_fix_attempts'] . '/' . self::EDIT_FIX_MAX_ATTEMPTS, 'info' );
+		Logger::log( $run_id, 'edit_fix', "end duration={$elapsed}ms tokens_in=$tokens_in tokens_out=$tokens_out attempt=" . $payload['edit_fix_attempts'] . '/' . $max_edit_fix_attempts, 'info' );
 	}
 
 	/**
@@ -4914,7 +5428,7 @@ final class Steps {
 	 * @param string $category
 	 * @return array
 	 */
-	private static function validate_style_and_structure( $content_html, $plain_text, $category ) {
+	private static function validate_style_and_structure( $content_html, $plain_text, $category, $content_mode = '' ) {
 		$issues = [];
 		if ( ! class_exists( '\DOMDocument' ) ) {
 			return $issues;
@@ -4960,6 +5474,10 @@ final class Steps {
 		$max_lists    = (int) Settings::get( 'pg_style_max_lists', 2 );
 		$min_ratio    = (float) Settings::get( 'pg_style_min_paragraph_ratio', 0.55 );
 		$min_micro    = (int) Settings::get( 'pg_style_min_micro_details', 3 );
+		if ( in_array( strtolower( trim( (string) $content_mode ) ), [ 'news', 'news_rss' ], true ) ) {
+			$max_lists = max( $max_lists, 3 );
+			$max_headings = max( $max_headings, 7 );
+		}
 
 		$heading_count = $headings ? $headings->length : 0;
 		if ( $heading_count > $max_headings ) {
@@ -5066,9 +5584,14 @@ final class Steps {
 		$content    = $content_html . ' ' . $title;
 		$plain      = strip_tags( $content_html );
 		$plain_text = html_entity_decode( $plain, ENT_QUOTES, 'UTF-8' );
-		$word_count = str_word_count( $plain );
+		$word_count = self::count_words_unicode( $plain );
 		$issues     = [];
+		$content_mode = self::get_content_mode_for_run( $payload );
 		$min_words  = (int) Settings::get( 'word_range_min', 900 );
+		if ( self::is_news_mode_run( $payload ) ) {
+			list( $news_min, ) = self::get_news_word_bounds();
+			$min_words = $news_min;
+		}
 		$max_intro  = (int) Settings::get( 'max_intro_words', 120 );
 		$min_micro  = (int) Settings::get( 'min_micro_details', 5 );
 		$strict     = (bool) Settings::get( 'strict_facebook_mode', true );
@@ -5101,7 +5624,7 @@ final class Steps {
 		}
 
 		// Validator: empty headings, style budget (max headings, max lists, min paragraph ratio, min micro-details)
-		$style_issues = self::validate_style_and_structure( $content_html, $plain_text, $category );
+		$style_issues = self::validate_style_and_structure( $content_html, $plain_text, $category, $content_mode );
 		foreach ( $style_issues as $si ) {
 			$issues[] = $si;
 		}
@@ -5226,6 +5749,26 @@ final class Steps {
 		if ( preg_match( '/\b(vindecă|garantat|tratament\s+sigur|remediu\s+sigur)\b/iu', $plain_text ) ) {
 			$issues[] = [ 'type' => 'fact_safety', 'message' => 'ABSOLUTE_MEDICAL: absolute medical claim (vindecă/garantat/tratament sigur)' ];
 			Logger::log( $run_id, 'qa_gate', 'Fact-safety: absolute medical claim', 'warning' );
+		}
+		if ( self::is_news_mode_run( $payload ) ) {
+			$sources_for_overlap = is_array( $payload['source_pack']['sources'] ?? null ) ? $payload['source_pack']['sources'] : [];
+			$overlaps = self::find_source_sentence_overlaps( $content_html, $sources_for_overlap, 13 );
+			if ( ! empty( $overlaps ) ) {
+				$sample = array_slice( $overlaps, 0, 3 );
+				$sample_text = array_map(
+					function( $item ) {
+						$sentence = trim( (string) ( $item['sentence'] ?? '' ) );
+						$source_no = (int) ( $item['source_index'] ?? 0 ) + 1;
+						return '"' . $sentence . '" [S' . $source_no . ']';
+					},
+					$sample
+				);
+				$issues[] = [
+					'type'    => 'uniqueness',
+					'message' => 'SOURCE_OVERLAP_LONG_SENTENCE: fraze prea apropiate de surse (>12 cuvinte). Exemple: ' . implode( ' | ', $sample_text ),
+				];
+				Logger::log( $run_id, 'qa_gate', 'Source overlap detected (>12 words): ' . wp_json_encode( $sample_text ), 'warning' );
+			}
 		}
 
 		$promise = self::extract_number_promise( $title ?? '' );
