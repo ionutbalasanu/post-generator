@@ -51,26 +51,32 @@ function App() {
   const [generateNowRunId, setGenerateNowRunId] = useState(null);
   const [generateNowRun, setGenerateNowRun] = useState(null);
   const [activeRunInfo, setActiveRunInfo] = useState(null);
+  const [pendingRuns, setPendingRuns] = useState([]);
   const current = PAGES.find((p) => p.id === page) || PAGES[0];
   const PageComponent = current.Component;
   const isAutopilot = page === 'pg-autopilot';
 
   useEffect(() => {
     let cancelled = false;
-    const discoverPendingRun = () => {
-      if (activeRunInfo?.runId) return;
+    const refreshPendingRuns = () => {
       api('/runs?status=pending')
         .then((res) => {
           if (cancelled) return;
-          const pending = pickPendingRunToResume(res.runs || []);
-          if (pending && pending.id) {
-            setActiveRunInfo({ runId: pending.id, status: pending.status, step: pending.step, mode: pending.mode, scheduledAt: pending.scheduled_at || null });
+          const pendingRunsList = Array.isArray(res.runs) ? res.runs : [];
+          setPendingRuns(pendingRunsList);
+          if (!activeRunInfo?.runId) {
+            const pending = pickPendingRunToResume(pendingRunsList);
+            if (pending && pending.id) {
+              setActiveRunInfo({ runId: pending.id, status: pending.status, step: pending.step, mode: pending.mode, scheduledAt: pending.scheduled_at || null });
+            }
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!cancelled) setPendingRuns([]);
+        });
     };
-    discoverPendingRun();
-    const t = setInterval(discoverPendingRun, 4000);
+    refreshPendingRuns();
+    const t = setInterval(refreshPendingRuns, 4000);
     return () => {
       cancelled = true;
       clearInterval(t);
@@ -97,6 +103,20 @@ function App() {
     return () => clearInterval(t);
   }, [activeRunInfo?.runId, activeRunInfo?.status, activeRunInfo?.mode, activeRunInfo?.scheduledAt, page]);
 
+  const cleanupBackgroundRuns = () =>
+    api('/runs/cleanup-background', { method: 'POST', data: { purge_old: true } })
+      .then((res) => {
+        setActiveRunInfo(null);
+        setGenerateNowRunId(null);
+        setGenerateNowRun(null);
+        return api('/runs?status=pending')
+          .then((pendingRes) => {
+            setPendingRuns(Array.isArray(pendingRes.runs) ? pendingRes.runs : []);
+            return res;
+          })
+          .catch(() => res);
+      });
+
   useEffect(() => {
     if (page === 'pg-autopilot' && activeRunInfo?.runId && !generateNowRunId && !TERMINAL_STATUSES.includes(activeRunInfo.status)) {
       setGenerateNowRunId(activeRunInfo.runId);
@@ -107,13 +127,23 @@ function App() {
   }, [page, activeRunInfo?.runId, activeRunInfo?.status, generateNowRunId]);
 
   return (
-    <Layout page={page} setPage={setPage} pages={PAGES} activeRunInfo={activeRunInfo} setActiveRunInfo={setActiveRunInfo}>
+    <Layout
+      page={page}
+      setPage={setPage}
+      pages={PAGES}
+      activeRunInfo={activeRunInfo}
+      setActiveRunInfo={setActiveRunInfo}
+      pendingRunsCount={pendingRuns.length}
+      cleanupBackgroundRuns={cleanupBackgroundRuns}
+    >
       <PageComponent
         runId={isAutopilot ? generateNowRunId : undefined}
         setRunId={isAutopilot ? setGenerateNowRunId : undefined}
         run={isAutopilot ? generateNowRun : undefined}
         setRun={isAutopilot ? setGenerateNowRun : undefined}
         setActiveRunInfo={setActiveRunInfo}
+        pendingRunsCount={pendingRuns.length}
+        cleanupBackgroundRuns={cleanupBackgroundRuns}
       />
     </Layout>
   );

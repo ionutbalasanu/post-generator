@@ -2,6 +2,7 @@
 namespace PG\PostsGenerator\Rest\Controllers;
 
 use PG\PostsGenerator\Rest\Routes;
+use PG\PostsGenerator\DB;
 use PG\PostsGenerator\Logger;
 use PG\PostsGenerator\Settings;
 use PG\PostsGenerator\Signals\TopicPicker;
@@ -143,6 +144,16 @@ class RunsController {
 				'methods'             => 'POST',
 				'callback'            => [ __CLASS__, 'cancel' ],
 				'permission_callback' => [ Routes::class, 'permission_admin' ],
+			],
+		] );
+		register_rest_route( Routes::NAMESPACE, '/runs/cleanup-background', [
+			[
+				'methods'             => 'POST',
+				'callback'            => [ __CLASS__, 'cleanup_background' ],
+				'permission_callback' => [ Routes::class, 'permission_admin' ],
+				'args'                => [
+					'purge_old' => [ 'type' => 'boolean', 'required' => false, 'default' => true ],
+				],
 			],
 		] );
 	}
@@ -293,6 +304,50 @@ class RunsController {
 		}
 		$run = RunRepository::cancel( $id );
 		return rest_ensure_response( $run );
+	}
+
+	/**
+	 * Stop pending background runs and optionally purge old non-success runs.
+	 */
+	public static function cleanup_background( \WP_REST_Request $request ) {
+		$purge_old = (bool) $request->get_param( 'purge_old' );
+		$pending = RunRepository::get_all( 'pending', 500 );
+		$cancelled = 0;
+		foreach ( $pending as $row ) {
+			$id = (int) ( $row['id'] ?? 0 );
+			if ( $id <= 0 ) {
+				continue;
+			}
+			RunRepository::cancel( $id );
+			delete_option( '_transient_pg_run_lock_' . $id );
+			$cancelled++;
+		}
+		Scheduler::unschedule_run_step_actions();
+		$purged = 0;
+		if ( $purge_old ) {
+			global $wpdb;
+			$runs_table = DB::get_table( 'runs' );
+			$post_map_table = DB::get_table( 'post_map' );
+			$statuses = [ 'failed', 'blocked', 'needs_manual_review', 'cancelled' ];
+			$placeholders = implode( ',', array_fill( 0, count( $statuses ), '%s' ) );
+			$sql_ids = "SELECT id FROM $runs_table WHERE status IN ($placeholders)";
+			$ids = $wpdb->get_col( $wpdb->prepare( $sql_ids, ...$statuses ) );
+			if ( ! empty( $ids ) ) {
+				$ids = array_map( 'intval', $ids );
+				$ids_sql = implode( ',', $ids );
+				$wpdb->query( "DELETE FROM $post_map_table WHERE run_id IN ($ids_sql)" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			}
+			$sql_delete = "DELETE FROM $runs_table WHERE status IN ($placeholders)";
+			$purged = (int) $wpdb->query( $wpdb->prepare( $sql_delete, ...$statuses ) );
+		}
+		return rest_ensure_response(
+			[
+				'ok'              => true,
+				'cancelled'       => (int) $cancelled,
+				'purged'          => (int) $purged,
+				'queue_unscheduled' => true,
+			]
+		);
 	}
 
 	/**

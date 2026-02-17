@@ -296,6 +296,16 @@ final class Scheduler {
 		wp_clear_scheduled_hook( self::HOOK_RUN_STEP );
 	}
 
+	public static function unschedule_run_step_actions() {
+		if ( function_exists( 'as_unschedule_all_actions' ) ) {
+			as_unschedule_all_actions( self::HOOK_RUN_STEP );
+		}
+		wp_clear_scheduled_hook( self::HOOK_RUN_STEP );
+		delete_transient( 'pg_batch_in_progress' );
+		delete_transient( 'pg_manual_runner_fallback_lock' );
+		delete_transient( 'pg_cron_lock' );
+	}
+
 	public static function schedule_step( $run_id, $step, $timestamp = null ) {
 		$timestamp = $timestamp ?: time();
 		if ( function_exists( 'as_schedule_single_action' ) ) {

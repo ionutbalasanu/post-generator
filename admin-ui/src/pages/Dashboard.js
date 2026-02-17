@@ -10,7 +10,7 @@ function runTitle(run) {
 
 const TERMINAL_STATUSES = ['done', 'failed', 'needs_manual_review', 'blocked', 'cancelled'];
 
-export default function Dashboard({ setActiveRunInfo }) {
+export default function Dashboard({ setActiveRunInfo, cleanupBackgroundRuns, pendingRunsCount = 0 }) {
   const [runs, setRuns] = useState([]);
   const [reviewRunId, setReviewRunId] = useState(null);
   const [reviewRun, setReviewRun] = useState(null);
@@ -18,7 +18,20 @@ export default function Dashboard({ setActiveRunInfo }) {
   const [retryRunState, setRetryRunState] = useState(null);
   const pollRef = useRef(null);
   useEffect(() => {
-    api('/runs').then((r) => setRuns(r.runs || [])).catch(() => setRuns([]));
+    let cancelled = false;
+    const refreshRuns = () => {
+      api('/runs').then((r) => {
+        if (!cancelled) setRuns(r.runs || []);
+      }).catch(() => {
+        if (!cancelled) setRuns([]);
+      });
+    };
+    refreshRuns();
+    const t = setInterval(refreshRuns, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
   }, []);
   useEffect(() => {
     if (!reviewRunId) {
@@ -66,6 +79,23 @@ export default function Dashboard({ setActiveRunInfo }) {
   return (
     <div className="pg-page">
       <h2>Panou</h2>
+      <div className="pg-card" style={{ marginBottom: '1rem' }}>
+        <h3 style={{ marginTop: 0 }}>Stare rulări background</h3>
+        <p>
+          Rulări pending acum: <strong>{pendingRunsCount}</strong>
+        </p>
+        {cleanupBackgroundRuns && (
+          <Button
+            isDestructive
+            onClick={() => {
+              if (!window.confirm('Oprești și cureți toate rulările vechi/background?')) return;
+              cleanupBackgroundRuns().then(() => api('/runs').then((r) => setRuns(r.runs || []))).catch(() => {});
+            }}
+          >
+            Oprește + curăță rulări vechi/background
+          </Button>
+        )}
+      </div>
       {pending.length > 0 && (
         <div className="pg-card" style={{ marginBottom: '1rem', borderLeft: '4px solid #d63638' }}>
           <h3 style={{ marginTop: 0 }}>Rulări în curs</h3>

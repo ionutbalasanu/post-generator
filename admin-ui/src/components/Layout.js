@@ -32,8 +32,10 @@ export const STEP_LABELS = {
 /**
  * Layout with nav tabs and optional global run progress bar
  */
-export default function Layout({ page, setPage, pages, children, activeRunInfo, setActiveRunInfo }) {
+export default function Layout({ page, setPage, pages, children, activeRunInfo, setActiveRunInfo, pendingRunsCount = 0, cleanupBackgroundRuns }) {
   const stepLabel = activeRunInfo?.step ? (STEP_LABELS[activeRunInfo.step] || activeRunInfo.step) : '';
+  const hasBackgroundRuns = Number(pendingRunsCount || 0) > 0;
+  const showGlobalBar = !!activeRunInfo || hasBackgroundRuns;
 
   const handleCancelRun = () => {
     if (!activeRunInfo?.runId || !setActiveRunInfo) return;
@@ -42,17 +44,30 @@ export default function Layout({ page, setPage, pages, children, activeRunInfo, 
       .catch(() => setActiveRunInfo(null));
   };
 
+  const handleCleanupBackground = () => {
+    if (!cleanupBackgroundRuns) return;
+    if (!window.confirm('Oprești și cureți toate rulările vechi/background?')) return;
+    cleanupBackgroundRuns().catch(() => {});
+  };
+
   return (
     <div>
-      {activeRunInfo && (
+      {showGlobalBar && (
         <div className="pg-global-progress">
           <span className="pg-global-progress-spinner" aria-hidden />
           <span className="pg-global-progress-text">
-            Rulare #{activeRunInfo.runId} in curs: {stepLabel || activeRunInfo.step || activeRunInfo.status}
+            {activeRunInfo
+              ? `Rulare #${activeRunInfo.runId} in curs: ${stepLabel || activeRunInfo.step || activeRunInfo.status}`
+              : `${pendingRunsCount} rulări în fundal`}
           </span>
-          {setActiveRunInfo && (
+          {activeRunInfo && setActiveRunInfo && (
             <button type="button" className="pg-global-progress-stop" onClick={handleCancelRun}>
               Opreste
+            </button>
+          )}
+          {hasBackgroundRuns && cleanupBackgroundRuns && (
+            <button type="button" className="pg-global-progress-stop" onClick={handleCleanupBackground}>
+              Curata fundal
             </button>
           )}
         </div>
