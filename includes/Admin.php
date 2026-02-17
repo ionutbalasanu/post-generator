@@ -362,7 +362,7 @@ final class Admin {
 			'pluginBaseUrl' => PG_POSTS_GENERATOR_URL,
 			'timezone'      => wp_timezone_string(),
 			'config'        => [
-				'categories'  => Settings::get( 'categories', [] ),
+				'categories'  => TopicBank::get_available_category_slugs(),
 				'defaultPage' => $current_page,
 			],
 		] ), 'before' );

@@ -70,7 +70,14 @@ final class CandidateBuilder {
 			}
 
 			$kind = isset( $topic_spec['kind'] ) && $topic_spec['kind'] === 'social' ? 'social' : 'seo';
-			$category = isset( $topic_spec['category_suggested'] ) ? sanitize_title( (string) $topic_spec['category_suggested'] ) : 'curatenie';
+			// Use full canonical list so candidates get the right category (sport, travel, politica, etc.),
+			// not limited by which WP terms exist. Terms are created via "CreeazÃ„Æ’ categoriile implicite".
+			$allowed = \PG\PostsGenerator\CategoryClassifier::all_slugs();
+			$classified = \PG\PostsGenerator\CategoryClassifier::classify( $title, $link, $allowed, [ 'allow_openai' => true, 'fallback_slug' => Settings::get( 'pg_category_fallback', 'actualitate' ) ] );
+			$category = $classified['category_slug'];
+			if ( ! in_array( $category, $allowed, true ) ) {
+				$category = Settings::get( 'pg_category_fallback', 'actualitate' );
+			}
 			$primary = isset( $topic_spec['primary_keyword'] ) ? trim( (string) $topic_spec['primary_keyword'] ) : $title;
 			if ( $primary === '' ) {
 				$primary = substr( $title, 0, 100 );
@@ -126,9 +133,9 @@ final class CandidateBuilder {
 	 */
 	private static function build_topic_spec( $title, $link, array $sig ) {
 		if ( \PG\PostsGenerator\Providers\OpenAI::has_key() ) {
-			$prompt = "Din acest titlu/semnál de știri sau trend, generează STRICT un JSON pentru un articol de blog în română.\n";
+			$prompt = "Din acest titlu/semnal de stiri sau trend, genereaza STRICT un JSON pentru un articol de blog in romana.\n";
 			$prompt .= "Titlu: " . substr( $title, 0, 300 ) . "\n";
-			$prompt .= "Return ONLY valid JSON with these exact keys: primary_keyword (string), kind (seo or social), stake (ce pierde cititorul), promise (ce obține), deliverable_type (checklist|table|decision_tree), deliverable_items (array min 6 for checklist), must_include_sections (array: include \"Verdict rapid\", \"Pași\", \"Când NU funcționează\", \"Greșeli frecvente\"), do_not_cover (array), title_options (array 2-3 strings), category_suggested (one of: curatenie, organizare, retete, gradinarit, casa-intretinere, familie-copii, sanatate, bani-vieta, tehnologie, lifestyle), expiry_hours (72 for social), score_hint (0-100).\n";
+			$prompt .= "Return ONLY valid JSON with these exact keys: primary_keyword (string), kind (seo or social), stake (ce pierde cititorul), promise (ce obtine), deliverable_type (checklist|table|decision_tree), deliverable_items (array min 6 for checklist), must_include_sections (array: include \"Verdict rapid\", \"Pasi\", \"Cand NU functioneaza\", \"Greseli frecvente\"), do_not_cover (array), title_options (array 2-3 strings), category_suggested (one of: actualitate, politica, economie, tehnologie, sport, cultura, travel, sanatate-lifestyle, casa-living, ghiduri, curatenie, organizare, retete, gradinarit), expiry_hours (72 for social), score_hint (0-100).\n";
 			$prompt .= "No markdown, no explanation.";
 			$out = \PG\PostsGenerator\Providers\OpenAI::completion( [ [ 'role' => 'user', 'content' => $prompt ] ], 'economy', 800 );
 			if ( ! empty( $out['error'] ) ) {
@@ -142,20 +149,20 @@ final class CandidateBuilder {
 				}
 			}
 		}
-		// Heuristic fallback
+		// Heuristic fallback (category is set by classifier in caller)
 		return [
 			'primary_keyword'       => substr( $title, 0, 80 ),
 			'kind'                  => 'seo',
-			'stake'                 => 'Timp și rezultate slabe fără pași concreți.',
+			'stake'                 => 'Timp si rezultate slabe fara pasi concreti.',
 			'promise'               => 'Ghid practic aplicabil.',
 			'deliverable_type'      => 'checklist',
 			'deliverable_items'     => [],
-			'must_include_sections' => [ 'Verdict rapid', 'Pași', 'Când NU funcționează', 'Greșeli frecvente' ],
+			'must_include_sections' => [ 'Verdict rapid', 'Pasi', 'Cand NU functioneaza', 'Greseli frecvente' ],
 			'do_not_cover'          => [],
 			'title_options'         => [ $title ],
-			'category_suggested'    => 'curatenie',
 			'expiry_hours'          => 72,
 			'score_hint'            => 50,
 		];
 	}
 }
+

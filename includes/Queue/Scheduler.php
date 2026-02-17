@@ -50,7 +50,17 @@ final class Scheduler {
 	}
 
 	public static function run_step_callback( $run_id, $step ) {
-		Steps::run_step( (int) $run_id, $step );
+		// #region agent log
+		$path = defined( 'WP_CONTENT_DIR' ) ? dirname( WP_CONTENT_DIR ) . '/.cursor/debug.log' : '';
+		if ( $path ) {
+			@file_put_contents( $path, wp_json_encode( [ 'timestamp' => (int) ( microtime( true ) * 1000 ), 'location' => 'Scheduler::run_step_callback', 'message' => 'cron_ran', 'data' => [ 'run_id' => (int) $run_id, 'step' => $step ], 'hypothesisId' => 'H1' ] ) . "\n", FILE_APPEND | LOCK_EX );
+		}
+		// #endregion
+		try {
+			Steps::run_step( (int) $run_id, $step );
+		} catch ( \Throwable $e ) {
+			\PG\PostsGenerator\Logger::log( (int) $run_id, 'cron_callback', 'run_step threw ' . get_class( $e ) . ': ' . $e->getMessage(), 'error' );
+		}
 	}
 
 	public static function run_daily_plan() {
@@ -67,7 +77,7 @@ final class Scheduler {
 		$weekday = (int) $now->format( 'N' );
 		$is_weekend = $weekday >= 6;
 		$times = $is_weekend ? Settings::get( 'schedule_weekend_times', [ '09:30', '14:00' ] ) : Settings::get( 'schedule_weekday_times', [ '07:45', '12:20' ] );
-		$categories = Settings::get( 'categories', [ 'curatenie', 'organizare', 'retete', 'gradinarit' ] );
+		$categories = \PG\PostsGenerator\TopicBank::get_available_category_slugs();
 		$per_day = (int) Settings::get( 'posts_per_day', 2 );
 		$slots = array_slice( $times, 0, $per_day );
 		foreach ( $slots as $time ) {
@@ -297,7 +307,7 @@ final class Scheduler {
 				Logger::log( 0, 'backfill', 'backfill_skip_existing slot=' . $slot_ymd_hm, 'info' );
 				continue;
 			}
-			$categories = Settings::get( 'categories', [ 'curatenie', 'organizare', 'retete', 'gradinarit' ] );
+			$categories = \PG\PostsGenerator\TopicBank::get_available_category_slugs();
 			$cat = $categories[ array_rand( $categories ) ];
 			$candidate = TopicPicker::pick();
 			if ( ! $candidate || empty( $candidate['id'] ) ) {

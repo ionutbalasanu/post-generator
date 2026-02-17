@@ -4,13 +4,15 @@ import { api } from '../components/Api';
 import RunProgress from '../components/RunProgress';
 
 const config = window.pgAdmin?.config || {};
-const categories = config.categories || ['curatenie', 'organizare', 'retete', 'gradinarit'];
+const categories = config.categories || ['actualitate', 'politica', 'economie', 'tehnologie', 'sport', 'cultura', 'travel', 'sanatate-lifestyle', 'casa-living', 'ghiduri', 'curatenie', 'organizare', 'retete', 'gradinarit'];
 const ajaxUrl = window.pgAdmin?.ajaxUrl || '';
 const batchNonce = window.pgAdmin?.batchNonce || '';
 
-export default function GenerateNow({ runId: runIdProp, setRunId: setRunIdProp, run: runProp, setRun: setRunProp }) {
+const TERMINAL = ['done', 'failed', 'needs_manual_review', 'blocked'];
+
+export default function GenerateNow({ runId: runIdProp, setRunId: setRunIdProp, run: runProp, setRun: setRunProp, setActiveRunInfo }) {
   const [subject, setSubject] = useState('');
-  const [category, setCategory] = useState(categories[0] || 'curatenie');
+  const [category, setCategory] = useState('auto');
   const [localRunId, setLocalRunId] = useState(null);
   const [localRun, setLocalRun] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -28,7 +30,7 @@ export default function GenerateNow({ runId: runIdProp, setRunId: setRunIdProp, 
       api(`/runs/${runId}/advance`, { method: 'POST' })
         .then((data) => {
           setRun(data);
-          if (data.status === 'done' || data.status === 'failed') clearInterval(t);
+          if (['done', 'failed', 'needs_manual_review', 'blocked'].includes(data.status)) clearInterval(t);
         })
         .catch(() => {
           // Do not stop polling on error; keep retrying so transient failures don't leave UI stuck
@@ -45,6 +47,7 @@ export default function GenerateNow({ runId: runIdProp, setRunId: setRunIdProp, 
         setRunId(res.runId);
         setRun({ status: 'pending', step: 'build_brief' });
         setLoading(false);
+        if (setActiveRunInfo) setActiveRunInfo({ runId: res.runId, status: 'pending', step: 'build_brief' });
         api(`/runs/${res.runId}/advance`, { method: 'POST' }).catch(() => {});
       })
       .catch(() => setLoading(false));
@@ -83,7 +86,12 @@ export default function GenerateNow({ runId: runIdProp, setRunId: setRunIdProp, 
       <h2>Generează acum</h2>
       <div className="pg-card">
         <TextControl label="Subiect" value={subject} onChange={setSubject} />
-        <SelectControl label="Categorie" value={category} onChange={setCategory} options={categories.map((c) => ({ value: c, label: c }))} />
+        <SelectControl
+          label="Categorie WP"
+          value={category}
+          onChange={setCategory}
+          options={[{ value: 'auto', label: 'Auto (alege cea mai potrivită)' }, ...categories.map((c) => ({ value: c, label: c }))]}
+        />
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
           <Button isPrimary onClick={start} disabled={loading || batchRunning || !subject.trim()}>
             {loading ? 'Se pornește...' : 'Pornește rularea'}

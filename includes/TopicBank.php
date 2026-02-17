@@ -7,14 +7,205 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class TopicBank {
 
+	/**
+	 * Canonical category schema (only these slugs are valid in plugin flows).
+	 *
+	 * @return array<string,string>
+	 */
+	private static function get_top_level_schema() {
+		return [
+			'actualitate'        => 'Actualitate & societate',
+			'politica'           => 'Politica & administratie',
+			'economie'           => 'Economie & business',
+			'tehnologie'         => 'Tehnologie & stiinta',
+			'sport'              => 'Sport',
+			'cultura'            => 'Cultura & entertainment',
+			'travel'             => 'Travel & transport',
+			'sanatate-lifestyle' => 'Sanatate & lifestyle',
+			'casa-living'        => 'Casa & living',
+			'ghiduri'            => 'Ghiduri practice',
+		];
+	}
+
+	/**
+	 * Canonical casa-living children.
+	 *
+	 * @return array<string,string>
+	 */
+	private static function get_casa_children_schema() {
+		return [
+			'curatenie'  => 'curatenie',
+			'organizare' => 'organizare',
+			'retete'     => 'retete',
+			'gradinarit' => 'gradinarit',
+		];
+	}
+
+	/**
+	 * Categoriile disponibile pentru plugin = schema canonica fixa (14 slug-uri).
+	 *
+	 * @return string[] Lista de slug-uri.
+	 */
+	public static function get_available_category_slugs() {
+		return array_merge(
+			array_keys( self::get_top_level_schema() ),
+			array_keys( self::get_casa_children_schema() )
+		);
+	}
+
+	/**
+	 * Backward compatible wrapper.
+	 */
+	public static function ensure_default_categories_exist() {
+		self::enforce_category_schema();
+	}
+
+	/**
+	 * Backward compatible wrapper.
+	 */
 	public static function ensure_categories_exist() {
-		$slugs = Settings::get( 'categories', [] );
-		foreach ( $slugs as $slug ) {
+		self::enforce_category_schema();
+	}
+
+	/**
+	 * Enforce canonical WordPress category schema and remove plugin duplicates.
+	 * Deletes numeric duplicate slugs (e.g. curatenie-2), reassigning posts to canonical terms.
+	 *
+	 * @param bool $force Whether to bypass throttle.
+	 * @return array{created:int,updated:int,deleted:int,reassigned:int,skipped:bool}
+	 */
+	public static function enforce_category_schema( $force = false ) {
+		$last = (int) get_option( 'pg_category_schema_last_enforced', 0 );
+		if ( ! $force && $last > 0 && ( time() - $last ) < 900 ) {
+			return [ 'created' => 0, 'updated' => 0, 'deleted' => 0, 'reassigned' => 0, 'skipped' => true ];
+		}
+
+		$created = 0;
+		$updated = 0;
+		$deleted = 0;
+		$reassigned = 0;
+
+		$top_level = self::get_top_level_schema();
+		$casa_children = self::get_casa_children_schema();
+		$term_ids = [];
+
+		foreach ( $top_level as $slug => $name ) {
 			$term = get_term_by( 'slug', $slug, 'category' );
-			if ( ! $term ) {
-				wp_insert_term( $slug, 'category', [ 'slug' => $slug ] );
+			if ( ! $term || is_wp_error( $term ) ) {
+				$insert = wp_insert_term( $name, 'category', [ 'slug' => $slug, 'parent' => 0 ] );
+				if ( ! is_wp_error( $insert ) && ! empty( $insert['term_id'] ) ) {
+					$term_ids[ $slug ] = (int) $insert['term_id'];
+					$created++;
+				}
+				continue;
+			}
+			$term_ids[ $slug ] = (int) $term->term_id;
+			$changes = [];
+			if ( (int) $term->parent !== 0 ) {
+				$changes['parent'] = 0;
+			}
+			if ( (string) $term->name !== $name ) {
+				$changes['name'] = $name;
+			}
+			if ( ! empty( $changes ) ) {
+				$res = wp_update_term( (int) $term->term_id, 'category', $changes );
+				if ( ! is_wp_error( $res ) ) {
+					$updated++;
+				}
 			}
 		}
+
+		$casa_parent_id = (int) ( $term_ids['casa-living'] ?? 0 );
+		foreach ( $casa_children as $slug => $name ) {
+			$term = get_term_by( 'slug', $slug, 'category' );
+			if ( ! $term || is_wp_error( $term ) ) {
+				$insert = wp_insert_term( $name, 'category', [ 'slug' => $slug, 'parent' => $casa_parent_id ] );
+				if ( ! is_wp_error( $insert ) && ! empty( $insert['term_id'] ) ) {
+					$term_ids[ $slug ] = (int) $insert['term_id'];
+					$created++;
+				}
+				continue;
+			}
+			$term_ids[ $slug ] = (int) $term->term_id;
+			$changes = [];
+			if ( $casa_parent_id > 0 && (int) $term->parent !== $casa_parent_id ) {
+				$changes['parent'] = $casa_parent_id;
+			}
+			if ( (string) $term->name !== $name ) {
+				$changes['name'] = $name;
+			}
+			if ( ! empty( $changes ) ) {
+				$res = wp_update_term( (int) $term->term_id, 'category', $changes );
+				if ( ! is_wp_error( $res ) ) {
+					$updated++;
+				}
+			}
+		}
+
+		$all_canonical_slugs = self::get_available_category_slugs();
+		$dup_pattern = '/^(' . implode( '|', array_map( 'preg_quote', $all_canonical_slugs ) ) . ')-\d+$/';
+		$all_terms = get_terms( [
+			'taxonomy'   => 'category',
+			'hide_empty' => false,
+		] );
+		if ( is_array( $all_terms ) ) {
+			foreach ( $all_terms as $term ) {
+				$slug = (string) ( $term->slug ?? '' );
+				if ( $slug === '' || ! preg_match( $dup_pattern, $slug, $m ) ) {
+					continue;
+				}
+				$base_slug = (string) ( $m[1] ?? '' );
+				$canonical_id = (int) ( $term_ids[ $base_slug ] ?? 0 );
+				$duplicate_id = (int) ( $term->term_id ?? 0 );
+				if ( $duplicate_id <= 0 || $canonical_id <= 0 || $duplicate_id === $canonical_id ) {
+					continue;
+				}
+				$object_ids = get_objects_in_term( $duplicate_id, 'category' );
+				if ( is_array( $object_ids ) ) {
+					foreach ( $object_ids as $object_id ) {
+						$object_id = (int) $object_id;
+						if ( $object_id <= 0 ) {
+							continue;
+						}
+						wp_set_object_terms( $object_id, [ $canonical_id ], 'category', true );
+						wp_remove_object_terms( $object_id, [ $duplicate_id ], 'category' );
+						$reassigned++;
+					}
+				}
+				$deleted_term = wp_delete_term( $duplicate_id, 'category' );
+				if ( ! is_wp_error( $deleted_term ) && $deleted_term ) {
+					$deleted++;
+				}
+			}
+		}
+
+		$settings = Settings::get_all( false );
+		if ( ! is_array( $settings ) ) {
+			$settings = [];
+		}
+		$settings_changed = false;
+		$canonical_categories = self::get_available_category_slugs();
+		if ( ! isset( $settings['categories'] ) || ! is_array( $settings['categories'] ) || $settings['categories'] !== $canonical_categories ) {
+			$settings['categories'] = $canonical_categories;
+			$settings_changed = true;
+		}
+		if ( ! isset( $settings['pg_category_fallback'] ) || ! in_array( (string) $settings['pg_category_fallback'], $canonical_categories, true ) ) {
+			$settings['pg_category_fallback'] = 'actualitate';
+			$settings_changed = true;
+		}
+		if ( $settings_changed ) {
+			update_option( Settings::OPTION, $settings );
+		}
+
+		update_option( 'pg_category_schema_last_enforced', time() );
+
+		return [
+			'created'    => $created,
+			'updated'    => $updated,
+			'deleted'    => $deleted,
+			'reassigned' => $reassigned,
+			'skipped'    => false,
+		];
 	}
 
 	public static function seed_from_assets_if_empty() {
@@ -29,7 +220,7 @@ final class TopicBank {
 
 	/**
 	 * Import default topics from assets/default-topics.json. Inserts only topics that don't already exist (same seed).
-	 * Call this when user clicks "Importă subiecte implicite" so it always does something useful.
+	 * Call this when user clicks "ImportÄƒ subiecte implicite" so it always does something useful.
 	 *
 	 * @return int Number of topics inserted.
 	 */
@@ -45,9 +236,13 @@ final class TopicBank {
 		if ( empty( $data['topics'] ) || ! is_array( $data['topics'] ) ) {
 			return 0;
 		}
-		$categories = Settings::get( 'categories', [] );
+		$categories = self::get_available_category_slugs();
 		if ( empty( $categories ) ) {
-			$categories = [ 'curatenie', 'organizare', 'retete', 'gradinarit' ];
+			$categories = \PG\PostsGenerator\CategoryClassifier::all_slugs();
+		}
+		$fallback_slug = (string) \PG\PostsGenerator\Settings::get( 'pg_category_fallback', 'actualitate' );
+		if ( ! in_array( $fallback_slug, $categories, true ) ) {
+			$fallback_slug = $categories[0] ?? 'actualitate';
 		}
 		$inserted = 0;
 		foreach ( $data['topics'] as $i => $t ) {
@@ -62,9 +257,9 @@ final class TopicBank {
 			if ( $exists ) {
 				continue;
 			}
-			$category = isset( $t['category'] ) ? $t['category'] : ( $categories[ $i % count( $categories ) ] ?? 'curatenie' );
+			$category = isset( $t['category'] ) ? $t['category'] : ( $categories[ $i % count( $categories ) ] ?? $fallback_slug );
 			if ( ! in_array( $category, $categories, true ) ) {
-				$category = $categories[0];
+				$category = $fallback_slug;
 			}
 			$tags = isset( $t['tags'] ) ? ( is_array( $t['tags'] ) ? implode( ',', $t['tags'] ) : $t['tags'] ) : '';
 			$wpdb->insert(
@@ -297,3 +492,4 @@ final class TopicBank {
 		return (int) $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 }
+

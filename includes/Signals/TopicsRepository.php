@@ -28,7 +28,7 @@ final class TopicsRepository {
 		$title = isset( $c['title'] ) ? trim( (string) $c['title'] ) : ( isset( $c['seed'] ) ? trim( (string) $c['seed'] ) : '' );
 		$category = isset( $c['category'] ) ? substr( sanitize_title( (string) $c['category'] ), 0, 64 ) : '';
 		if ( $category === '' ) {
-			$category = 'curatenie';
+			$category = \PG\PostsGenerator\Settings::get( 'pg_category_fallback', 'actualitate' );
 		}
 		$data = [
 			'title'             => $title,
@@ -63,7 +63,7 @@ final class TopicsRepository {
 		$table = self::get_table();
 		$reuse = max( 0, (int) $reuse_after_days );
 		$limit = max( 1, min( 100, (int) $limit ) );
-		$cols = 'id, title, hook, primary_keyword, intent, ymyl_risk, deliverable_type, source_urls_json, origin_signal_id, score, status, used_at';
+		$cols = 'id, title, hook, primary_keyword, intent, ymyl_risk, deliverable_type, source_urls_json, origin_signal_id, score, status, used_at, category, kind, source';
 		if ( $reuse > 0 ) {
 			$cut = gmdate( 'Y-m-d H:i:s', time() - $reuse * 86400 );
 			$sql = $wpdb->prepare(
@@ -234,5 +234,17 @@ final class TopicsRepository {
 			$formats[] = '%s';
 		}
 		return (bool) $wpdb->update( $table, $data, [ 'id' => (int) $id ], $formats, [ '%d' ] );
+	}
+
+	/**
+	 * Delete all used candidates from topic pool.
+	 *
+	 * @return int Number of deleted rows.
+	 */
+	public static function delete_used() {
+		global $wpdb;
+		$table = self::get_table();
+		$wpdb->query( "DELETE FROM $table WHERE status = 'used'" );
+		return (int) $wpdb->rows_affected;
 	}
 }

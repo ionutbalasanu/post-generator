@@ -25,7 +25,7 @@ final class OutlineGenerator {
 		$brief = $payload['brief'] ?? [];
 		$title = $brief['title'] ?? 'Articol';
 		$subject = $payload['custom_subject'] ?? $title;
-		$category = $payload['category'] ?? 'curatenie';
+		$category = $payload['category'] ?? \PG\PostsGenerator\Settings::get( 'pg_category_fallback', 'actualitate' );
 		$angle = $variation_profile['angle'] ?? 'practical_quick';
 		$format = $variation_profile['format'] ?? 'classic_guide';
 		$hook = $variation_profile['hook_style'] ?? 'scene';

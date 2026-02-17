@@ -4,7 +4,6 @@ namespace PG\PostsGenerator\Rest\Controllers;
 use PG\PostsGenerator\Queue\Uniqueness;
 use PG\PostsGenerator\Rest\Routes;
 use PG\PostsGenerator\Settings;
-use PG\PostsGenerator\TopicBank;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -52,7 +51,6 @@ class SettingsController {
 			return new \WP_Error( 'invalid', 'Invalid body', [ 'status' => 400 ] );
 		}
 		$updated = Settings::update_from_array( $body );
-		TopicBank::ensure_categories_exist();
 		return rest_ensure_response( array_merge( $updated, [ 'masked' => true ] ) );
 	}
 

@@ -106,7 +106,7 @@ final class Autopilot {
 
 			// (2) Analytics "what's read"
 			$top_posts = Analytics::get_top_posts( 30, 20 );
-			$categories = Settings::get( 'categories', [ 'curatenie', 'organizare', 'retete', 'gradinarit' ] );
+			$categories = \PG\PostsGenerator\TopicBank::get_available_category_slugs();
 			foreach ( $top_posts as $row ) {
 				$wp_post_id = (int) ( $row['wp_post_id'] ?? 0 );
 				$pageviews = (int) ( $row['pageviews'] ?? 0 );
@@ -122,7 +122,7 @@ final class Autopilot {
 					continue;
 				}
 				$terms = wp_get_post_terms( $wp_post_id, 'category', [ 'fields' => 'slugs' ] );
-				$category = ( is_array( $terms ) && ! empty( $terms[0] ) ) ? sanitize_title( (string) $terms[0] ) : ( $categories[0] ?? 'curatenie' );
+				$category = ( is_array( $terms ) && ! empty( $terms[0] ) ) ? sanitize_title( (string) $terms[0] ) : ( $categories[0] ?? \PG\PostsGenerator\Settings::get( 'pg_category_fallback', 'actualitate' ) );
 				$performance = min( 1.0, $pageviews / 500 );
 				$freshness = 1.0;
 				$meta = [

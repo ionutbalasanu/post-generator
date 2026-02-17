@@ -19,10 +19,12 @@ export default function TopicBank() {
     api('/topics/import-default', { method: 'POST' })
       .then((res) => {
         const n = res.imported ?? 0;
+        const skipped = res.skipped ?? 0;
+        const total = res.total ?? (n + skipped);
         if (n > 0) {
-          setImportMessage(`${n} subiecte importate.`);
+          setImportMessage(`${n} subiecte importate (${skipped} sărite din ${total}).`);
         } else {
-          setImportMessage('Toate subiectele implicite sunt deja prezente sau fișierul nu conține subiecte.');
+          setImportMessage(`Nimic nou de importat (${skipped} sărite din ${total}).`);
         }
         return api('/topics').then((r) => setTopics(r.topics || []));
       })

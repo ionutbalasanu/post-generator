@@ -262,7 +262,7 @@ final class DB {
 		if ( ! empty( $legacy ) ) {
 			foreach ( $legacy as $r ) {
 				$seed = $r['seed'] ?? '';
-				$cat = $r['category'] ?? 'curatenie';
+				$cat = $r['category'] ?? \PG\PostsGenerator\Settings::get( 'pg_category_fallback', 'actualitate' );
 				$topic_spec = [
 					'primary_keyword' => $seed,
 					'kind' => 'seo',

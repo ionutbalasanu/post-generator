@@ -32,7 +32,14 @@ final class HttpHelper {
 	public static function request( $url, $args = [], $method = 'POST', $context = [] ) {
 		$timeout_total   = isset( $args['timeout'] ) ? (int) $args['timeout'] : (int) Settings::get( 'http_timeout', self::DEFAULT_TIMEOUT );
 		$timeout_connect = (int) Settings::get( 'http_connect_timeout', self::DEFAULT_CONNECT_TIMEOUT );
-		$args['timeout']         = $timeout_total;
+		$is_rest = defined( 'REST_REQUEST' ) && REST_REQUEST;
+		if ( $is_rest ) {
+			$timeout_rest = (int) Settings::get( 'http_timeout_rest', 120 );
+			$timeout_total = min( $timeout_total, $timeout_rest );
+			$args['timeout'] = $timeout_total;
+		} else {
+			$args['timeout'] = $timeout_total;
+		}
 		$args['connect_timeout'] = $timeout_connect;
 
 		$run_id  = isset( $context['run_id'] ) ? $context['run_id'] : 'n/a';
@@ -41,7 +48,7 @@ final class HttpHelper {
 		$body_raw = isset( $args['body'] ) ? $args['body'] : '';
 		$bytes_sent = is_string( $body_raw ) ? strlen( $body_raw ) : 0;
 
-		$max_retries = (int) Settings::get( 'openai_retry_count', 2 );
+		$max_retries = $is_rest ? 0 : ( (int) Settings::get( 'openai_retry_count', 2 ) );
 		$max_retries = max( 0, min( 5, $max_retries ) );
 		$attempt = 0;
 		$last_response = null;

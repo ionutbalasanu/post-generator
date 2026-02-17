@@ -5,12 +5,16 @@ import RunProgress from '../components/RunProgress';
 
 const ajaxUrl = window.pgAdmin?.ajaxUrl || '';
 const batchNonce = window.pgAdmin?.batchNonce || '';
+const FALLBACK_CATEGORIES = ['actualitate', 'politica', 'economie', 'tehnologie', 'sport', 'cultura', 'travel', 'sanatate-lifestyle', 'casa-living', 'ghiduri', 'curatenie', 'organizare', 'retete', 'gradinarit'];
 
-export default function Autopilot({ runId: runIdProp, setRunId: setRunIdProp, run: runProp, setRun: setRunProp }) {
+const TERMINAL = ['done', 'failed', 'needs_manual_review', 'blocked', 'cancelled'];
+
+export default function Autopilot({ runId: runIdProp, setRunId: setRunIdProp, run: runProp, setRun: setRunProp, setActiveRunInfo }) {
   const [candidates, setCandidates] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [useCustomTopic, setUseCustomTopic] = useState(false);
   const [customSubject, setCustomSubject] = useState('');
+  const [category, setCategory] = useState('auto');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [batchRunning, setBatchRunning] = useState(false);
@@ -34,12 +38,16 @@ export default function Autopilot({ runId: runIdProp, setRunId: setRunIdProp, ru
   }, []);
 
   useEffect(() => {
-    if (!runId) return;
+    if (!runId) {
+      setActiveRunInfo && setActiveRunInfo(null);
+      return;
+    }
     const t = setInterval(() => {
       api(`/runs/${runId}/advance`, { method: 'POST' })
         .then((data) => {
           setRun(data);
-          if (data.status === 'done' || data.status === 'failed' || data.status === 'blocked') clearInterval(t);
+          if (setActiveRunInfo) setActiveRunInfo(TERMINAL.includes(data.status) ? null : { runId, status: data.status, step: data.step });
+          if (TERMINAL.includes(data.status)) clearInterval(t);
         })
         .catch(() => {});
     }, 2000);
@@ -51,12 +59,13 @@ export default function Autopilot({ runId: runIdProp, setRunId: setRunIdProp, ru
     setLoading(true);
     const subject = useCustomTopic ? (customSubject || '').trim() : '';
     // When subject is empty, backend creates run without custom_subject and step_choose_topic picks from pool.
-    api('/runs', { method: 'POST', data: { subject: subject || undefined, category: 'curatenie', format: 'article' } })
+    api('/runs', { method: 'POST', data: { subject: subject || undefined, category: category || 'auto', format: 'article' } })
       .then((res) => {
         setRunId(res.runId);
         setRun({ status: 'pending', step: subject ? 'build_spec' : 'step_choose_topic' });
         setLoading(false);
         loadCandidates();
+        if (setActiveRunInfo) setActiveRunInfo({ runId: res.runId, status: 'pending', step: subject ? 'build_spec' : 'step_choose_topic' });
         api(`/runs/${res.runId}/advance`, { method: 'POST' }).catch(() => {});
       })
       .catch((err) => {
@@ -79,6 +88,7 @@ export default function Autopilot({ runId: runIdProp, setRunId: setRunIdProp, ru
         setLoading(false);
         setSelectedId('');
         loadCandidates();
+        if (setActiveRunInfo) setActiveRunInfo({ runId: res.runId, status: 'pending', step: 'build_spec' });
         api(`/runs/${res.runId}/advance`, { method: 'POST' }).catch(() => {});
       })
       .catch((err) => {
@@ -151,6 +161,16 @@ export default function Autopilot({ runId: runIdProp, setRunId: setRunIdProp, ru
             style={{ marginTop: '0.5rem', maxWidth: 480 }}
           />
         )}
+        <SelectControl
+          label="Categorie WP"
+          value={category}
+          options={[
+            { value: 'auto', label: 'Auto (alege cea mai potrivită)' },
+            ...((window.pgAdmin?.config?.categories) || FALLBACK_CATEGORIES).map((s) => ({ value: s, label: s })),
+          ]}
+          onChange={setCategory}
+          style={{ marginTop: '0.5rem', maxWidth: 320 }}
+        />
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.75rem' }}>
           <Button
             isPrimary
