@@ -7280,6 +7280,47 @@ final class Steps {
 		} else {
 			wp_schedule_single_event( time(), 'pg_run_step', [ $run_id, $step ] );
 		}
+		self::maybe_trigger_background_runner( $run_id, $step );
+	}
+
+	private static function maybe_trigger_background_runner( $run_id, $step ) {
+		$run = RunRepository::get( $run_id );
+		$mode = (string) ( $run['mode'] ?? '' );
+		$scheduled_at = isset( $run['scheduled_at'] ) ? trim( (string) $run['scheduled_at'] ) : '';
+		$is_manual_immediate = ( $mode === 'manual' && $scheduled_at === '' );
+		$async_enqueued = false;
+
+		// For manual runs, queue an async action so generation can continue without browser polling.
+		if ( $is_manual_immediate && function_exists( 'as_enqueue_async_action' ) ) {
+			$action_id = as_enqueue_async_action( 'pg_run_step', [ (int) $run_id, (string) $step ], 'posts-generator' );
+			$async_enqueued = ! empty( $action_id );
+			Logger::log( $run_id, $step, 'async runner enqueued (manual run)', 'info' );
+		}
+
+		// Best-effort trigger for cron runner (helps local/dev when requests are sparse).
+		$spawned = false;
+		if ( function_exists( 'spawn_cron' ) ) {
+			$spawned = (bool) spawn_cron( time() );
+			Logger::log( $run_id, $step, 'spawn_cron triggered=' . ( $spawned ? 'yes' : 'no' ), 'info' );
+		}
+
+		// Fallback for manual runs when queue runner is not active.
+		if ( $is_manual_immediate && ! $async_enqueued && ! $spawned ) {
+			$cron_url = site_url( '/wp-cron.php?doing_wp_cron=' . rawurlencode( sprintf( '%.6f', microtime( true ) ) ) );
+			$res = wp_remote_post(
+				$cron_url,
+				[
+					'timeout'   => 0.01,
+					'blocking'  => false,
+					'sslverify' => false,
+				]
+			);
+			if ( is_wp_error( $res ) ) {
+				Logger::log( $run_id, $step, 'cron_ping failed: ' . $res->get_error_message(), 'warning' );
+			} else {
+				Logger::log( $run_id, $step, 'cron_ping dispatched', 'info' );
+			}
+		}
 	}
 }
 
