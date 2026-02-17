@@ -14,11 +14,13 @@ final class Settings {
 		'schedule_weekend_times'   => [ '09:30', '14:00' ],
 		'posts_per_day'            => 2,
 		'plan_job_time'             => '02:30',
-		'categories'                => [ 'curatenie', 'organizare', 'retete', 'gradinarit' ],
+		'categories'                => [ 'actualitate', 'politica', 'economie', 'tehnologie', 'sport', 'cultura', 'travel', 'sanatate-lifestyle', 'casa-living', 'ghiduri', 'curatenie', 'organizare', 'retete', 'gradinarit' ],
+		'pg_category_fallback'      => 'actualitate',
 		'fb_page_id'               => '',
 		'fb_page_access_token'     => '',
 		'openai_api_key'           => '',
 		'http_timeout'             => 60,
+		'http_timeout_rest'        => 120,
 		'http_connect_timeout'      => 15,
 		'openai_model_premium'      => 'gpt-4.1',
 		'openai_model_economy'      => 'gpt-4o-mini',
@@ -42,6 +44,7 @@ final class Settings {
 		'enable_repair_loop'         => true,
 		'enable_dynamic_layouts'     => true,
 		'enable_dom_postprocess'     => true,
+		'enable_flow_dom_merge'      => false,
 		'enable_faq_accordion'       => true,
 		'enable_safety_rewrite'      => true,
 		'enable_research_pack'       => true,
@@ -70,6 +73,19 @@ final class Settings {
 		'pg_research_breaker_window' => 10,
 		'pg_research_breaker_fail_ratio' => 0.50,
 		'pg_research_breaker_cooldown_hours' => 24,
+		'pg_content_mode'               => 'news', // news | evergreen
+		'pg_news_word_min'              => 600,
+		'pg_news_word_max'              => 900,
+		'pg_news_max_sources'           => 3,
+		'pg_news_require_sources'       => true,
+		'pg_news_model_write'           => 'economy',
+		'pg_news_model_polish'          => 'economy',
+		'pg_pipeline_version'          => 'v2', // v2 for fresh installs; existing installs are pinned to v1 on first merge.
+		'pg_enable_edit_pass_v2'       => false,
+		'pg_token_budget_total'        => 12000,
+		'pg_stop_on_budget_exceed'     => true,
+		'pg_force_research_categories' => [ 'actualitate', 'economie' ],
+		'pg_brief_title_similarity_threshold' => 0.22,
 		'pg_howto_title_max_ratio'    => 0.35,
 		'pg_title_rolling_window'    => 20,
 		'openai_timeout'             => 120,
@@ -147,9 +163,14 @@ final class Settings {
 		],
 		'pg_signal_fetch_interval_minutes' => 60,
 		'pg_signal_max_items_per_source'   => 50,
+		'pg_enable_category_ai'             => false,  // When true, use OpenAI to pick WP category when category=auto.
 		// ── Autopilot (unified) ─────────────────────────────────
 		'signal_sources'                  => [],   // populated from pg_signal_sources if empty
 		'candidate_build_interval_minutes' => 120,
+		// ── Domain Drift detection ────────────────────────────────
+		'enable_domain_drift_gate'          => true,
+		'domain_drift_threshold'            => 2,
+		'domain_drift_rewrite_max_paragraphs' => 4,
 		'adsense_safe_filter_enabled'      => true,
 		'adsense_safe_block_keywords'      => [ 'politică', 'război', 'accident', 'crimă', 'omor', 'violență', 'scandal', 'droguri', 'sinucidere', 'atentat' ],
 	];
@@ -161,6 +182,13 @@ final class Settings {
 	public static function get_all( $mask_secrets = false ) {
 		$raw = get_option( self::OPTION, [] );
 		$merged = array_merge( self::$defaults, is_array( $raw ) ? $raw : [] );
+		// Backward compatibility: preserve v1 behavior for existing installs unless explicitly toggled.
+		if ( is_array( $raw ) && ! empty( $raw ) && ! array_key_exists( 'pg_pipeline_version', $raw ) ) {
+			$merged['pg_pipeline_version'] = 'v1';
+		}
+		if ( ! in_array( (string) ( $merged['pg_pipeline_version'] ?? '' ), [ 'v1', 'v2' ], true ) ) {
+			$merged['pg_pipeline_version'] = 'v1';
+		}
 		if ( $mask_secrets ) {
 			if ( ! empty( $merged['openai_api_key'] ) ) {
 				$merged['openai_api_key'] = '••••••••';

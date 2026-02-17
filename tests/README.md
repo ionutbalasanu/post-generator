@@ -9,6 +9,78 @@ Testează numărarea deterministă a markerului `MICRO:` pentru value_gate.
 php -d display_errors=1 tests/CountMicroMarkerTest.php
 ```
 
+## DeterministicRepairTest (unit)
+
+Testează reparația deterministă: `has_limitations_section` (tolerant la diacritice, ex. „Limitari”), `ensure_limitations_section` (adaugă secțiunea dacă lipsește, idempotent), `ensure_micro_details` (completează până la min MICRO:), `repair_if_needed`.
+
+```bash
+php -d display_errors=1 tests/DeterministicRepairTest.php
+```
+
+## SpecificClaimsValidatorTest (unit)
+
+Valideaza detectia de claim-uri concrete neancorate (oras, sedinta interna, angajat, termen legal/cifre).
+
+```bash
+php -d display_errors=1 tests/SpecificClaimsValidatorTest.php
+```
+
+## ContentIntegrityValidatorTest (unit)
+
+Valideaza detectia de finaluri trunchiate si placeholders evidente.
+
+```bash
+php -d display_errors=1 tests/ContentIntegrityValidatorTest.php
+```
+
+## RepetitionValidatorTest (unit)
+
+Valideaza detectia paragrafelor repetitive (similaritate ridicata).
+
+```bash
+php -d display_errors=1 tests/RepetitionValidatorTest.php
+```
+
+## BriefTitleGuardAndPrewriteGateTest (unit)
+
+Valideaza guard-ul de titlu din brief (fallback pe candidate title) si detectia prewrite gate pentru off-topic + keyword coverage minima.
+
+```bash
+php -d display_errors=1 tests/BriefTitleGuardAndPrewriteGateTest.php
+```
+
+## EditFixMarkerTargetingTest (unit)
+
+Valideaza markerii `<!--PG:LIMITATIONS-->` / `<!--PG:MICRO-->`: inserare determinista, extractie pe marker, fallback cand lipsesc sectiunile.
+
+```bash
+php -d display_errors=1 tests/EditFixMarkerTargetingTest.php
+```
+
+## ValueGateRouteFixtureTest (fixture)
+
+Simuleaza ruta de pipeline: cand validatorii de calitate esueaza, `value_gate` trebuie sa trimita run-ul catre `edit_fix`.
+
+```bash
+php -d display_errors=1 tests/ValueGateRouteFixtureTest.php
+```
+
+## SafeModeClaimsTest (unit)
+
+Valideaza detectia determinista a claim-urilor interzise in safe mode (numeric/time + SPV mention).
+
+```bash
+php -d display_errors=1 tests/SafeModeClaimsTest.php
+```
+
+## BudgetHelperTest (unit)
+
+Valideaza politica de buget token (exceeded / should_stop / remaining).
+
+```bash
+php -d display_errors=1 tests/BudgetHelperTest.php
+```
+
 ## Terminal status după max retries (acceptance)
 
 **Comportament așteptat:** Când value_gate (sau edit_fix) depășește max retries:

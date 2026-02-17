@@ -182,23 +182,23 @@ final class SignalFetcher {
 		}
 
 		foreach ( $entries as $entry ) {
-			$title = self::text_from_node( $entry, [ 'title', 'atom:title' ] );
-			$link  = self::link_from_entry( $entry );
+			$title = Text::normalize_utf8( self::text_from_node( $entry, [ 'title', 'atom:title' ] ) );
+			$link  = Text::normalize_utf8( self::link_from_entry( $entry ) );
 			if ( $title === '' && $link === '' ) {
 				continue;
 			}
 			if ( $title === '' ) {
-				$title = substr( strip_tags( (string) $entry ), 0, 200 );
+				$title = Text::normalize_utf8( substr( strip_tags( (string) $entry ), 0, 200 ) );
 			}
 			$pub = self::published_from_entry( $entry );
-			$desc = self::text_from_node( $entry, [ 'description', 'content', 'atom:content', 'atom:summary' ] );
+			$desc = Text::normalize_utf8( self::text_from_node( $entry, [ 'description', 'content', 'atom:content', 'atom:summary' ] ) );
 			if ( $desc === '' && isset( $entry->children( 'http://purl.org/rss/1.0/modules/content/' )->encoded ) ) {
-				$desc = (string) $entry->children( 'http://purl.org/rss/1.0/modules/content/' )->encoded;
+				$desc = Text::normalize_utf8( (string) $entry->children( 'http://purl.org/rss/1.0/modules/content/' )->encoded );
 			}
 			$related_urls = self::extract_related_urls( $desc, $link );
 			$row = [
-				'source'        => $source_label,
-				'url'           => $feed_url,
+				'source'        => Text::normalize_utf8( $source_label ),
+				'url'           => Text::normalize_utf8( $feed_url ),
 				'title'         => $title,
 				'link'          => $link,
 				'published_at'  => $pub,
@@ -324,7 +324,11 @@ final class SignalFetcher {
 		global $wpdb;
 		$table = DB::get_table( 'signals' );
 		$link  = isset( $item['link'] ) ? trim( (string) $item['link'] ) : '';
-		$title = isset( $item['title'] ) ? trim( (string) $item['title'] ) : '';
+		$title = isset( $item['title'] ) ? trim( Text::normalize_utf8( (string) $item['title'] ) ) : '';
+		$link  = Text::normalize_utf8( $link );
+		if ( Text::has_replacement_char( $title ) || Text::has_replacement_char( $link ) ) {
+			Logger::log( 0, 'signal_fetch', 'replacement_char_detected in signal title/link', 'warning' );
+		}
 		$pub   = ! empty( $item['published_at'] ) ? $item['published_at'] : '';
 		$norm  = self::normalize_url_for_hash( $link );
 		$hash  = hash( 'sha1', mb_strtolower( $title ) . '|' . $norm . '|' . $pub );
@@ -336,8 +340,8 @@ final class SignalFetcher {
 
 		$now      = current_time( 'mysql' );
 		$published = $pub ?: null;
-		$source   = isset( $item['source'] ) ? substr( (string) $item['source'], 0, 64 ) : '';
-		$feed_url = isset( $item['url'] ) ? substr( (string) $item['url'], 0, 512 ) : '';
+		$source   = isset( $item['source'] ) ? substr( Text::normalize_utf8( (string) $item['source'] ), 0, 64 ) : '';
+		$feed_url = isset( $item['url'] ) ? substr( Text::normalize_utf8( (string) $item['url'] ), 0, 512 ) : '';
 		$source_id = isset( $item['source_id'] ) ? (int) $item['source_id'] : null;
 		$related  = isset( $item['related_urls'] ) && is_array( $item['related_urls'] )
 			? wp_json_encode( array_slice( $item['related_urls'], 0, 50 ) )

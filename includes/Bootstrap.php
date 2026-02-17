@@ -15,7 +15,7 @@ final class Bootstrap {
 		DB::maybe_install();
 		Capabilities::ensure();
 		Settings::init();
-		TopicBank::ensure_categories_exist();
+		TopicBank::enforce_category_schema();
 		Logger::init();
 		Admin::init();
 		OpenGraph::init();
@@ -36,8 +36,8 @@ final class Bootstrap {
 		DB::install();
 		DB::ensure_schema();
 		Settings::set_defaults();
+		TopicBank::enforce_category_schema( true );
 		SignalSourcesRepository::seed_defaults_if_empty();
-		TopicBank::ensure_categories_exist();
 		Queue\Scheduler::schedule_daily_plan_if_not();
 		Queue\Scheduler::schedule_backfill_plan_if_not();
 		Queue\Scheduler::schedule_fingerprint_backfill_if_not();
@@ -113,6 +113,7 @@ final class Bootstrap {
 		require_once $base . 'DB.php';
 		require_once $base . 'Capabilities.php';
 		require_once $base . 'Settings.php';
+		require_once $base . 'Text.php';
 		require_once $base . 'HttpHelper.php';
 		require_once $base . 'Logger.php';
 		require_once $base . 'CostMeter.php';
@@ -120,6 +121,7 @@ final class Bootstrap {
 		require_once $base . 'CategoryTemplates.php';
 		require_once $base . 'TitleTemplateEngine.php';
 		require_once $base . 'ContentSanitizer.php';
+		require_once $base . 'Html/FlowNormalizer.php';
 		require_once $base . 'VariationEngine.php';
 		require_once $base . 'VariationProfile.php';
 		require_once $base . 'SimilarityStore.php';
@@ -133,15 +135,24 @@ final class Bootstrap {
 		require_once $base . 'Signals/TopicPicker.php';
 		require_once $base . 'Signals/TopicForge.php';
 		require_once $base . 'CandidateBuilder.php';
+		// CategoryResolver deprecated; category resolution uses CategoryClassifier only.
+		require_once $base . 'CategoryClassifier.php';
 		require_once $base . 'Admin.php';
 		require_once $base . 'OpenGraph.php';
 		require_once $base . 'Providers/OpenAI.php';
 		require_once $base . 'Providers/Pexels.php';
 		require_once $base . 'Providers/Facebook.php';
+		require_once $base . 'Evidence/SourcePack.php';
+		require_once $base . 'Evidence/FactPack.php';
 		require_once $base . 'Queue/RunRepository.php';
 		require_once $base . 'Queue/Scheduler.php';
 		require_once $base . 'Queue/Uniqueness.php';
 		require_once $base . 'Queue/ValueGateHelper.php';
+		require_once $base . 'Queue/BudgetHelper.php';
+		require_once $base . 'Queue/PrewriteGateHelper.php';
+		require_once $base . 'Queue/SectionMarkerHelper.php';
+		require_once $base . 'Quality/DomainDrift.php';
+		require_once $base . 'Content/DeterministicRepair.php';
 		require_once $base . 'Queue/Steps.php';
 		require_once $base . 'Rest/Routes.php';
 		require_once $base . 'Rest/Controllers/SettingsController.php';

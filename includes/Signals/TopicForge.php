@@ -5,6 +5,7 @@ use PG\PostsGenerator\DB;
 use PG\PostsGenerator\Settings;
 use PG\PostsGenerator\Logger;
 use PG\PostsGenerator\SignalFetcher;
+use PG\PostsGenerator\Text;
 use PG\PostsGenerator\Providers\OpenAI;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -39,6 +40,15 @@ final class TopicForge {
 		$inserted = 0;
 		$skipped = 0;
 		$errors = [];
+		$category_counts = [];
+		$allowed_categories = \PG\PostsGenerator\TopicBank::get_available_category_slugs();
+		$fallback_category = (string) Settings::get( 'pg_category_fallback', 'actualitate' );
+		if ( empty( $allowed_categories ) ) {
+			$allowed_categories = \PG\PostsGenerator\CategoryClassifier::all_slugs();
+		}
+		if ( ! in_array( $fallback_category, $allowed_categories, true ) ) {
+			$fallback_category = $allowed_categories[0] ?? 'actualitate';
+		}
 
 		$block_keywords = Settings::get( 'adsense_safe_block_keywords', [] );
 		if ( ! is_array( $block_keywords ) ) {
@@ -48,8 +58,8 @@ final class TopicForge {
 
 		foreach ( $signals as $sig ) {
 			$signal_id = (int) $sig['id'];
-			$title = trim( (string) ( $sig['title'] ?? '' ) );
-			$link = trim( (string) ( $sig['link'] ?? '' ) );
+			$title = trim( Text::normalize_utf8( (string) ( $sig['title'] ?? '' ) ) );
+			$link = trim( Text::normalize_utf8( (string) ( $sig['link'] ?? '' ) ) );
 			$related = isset( $sig['related_urls_json'] ) ? json_decode( $sig['related_urls_json'], true ) : [];
 			if ( ! is_array( $related ) ) {
 				$related = [];
@@ -79,6 +89,29 @@ final class TopicForge {
 			$source_urls = array_values( array_unique( array_filter( $source_urls ) ) );
 
 			foreach ( array_slice( $candidates, 0, self::MAX_CANDIDATES_PER_SIGNAL ) as $c ) {
+				$category_text = trim(
+					(string) ( $c['title'] ?? '' ) . ' ' .
+					(string) ( $c['primary_keyword'] ?? '' ) . ' ' .
+					(string) $title
+				);
+				$classified = \PG\PostsGenerator\CategoryClassifier::classify(
+					$category_text,
+					$link,
+					$allowed_categories,
+					[
+						'allow_openai'  => true,
+						'fallback_slug' => $fallback_category,
+					]
+				);
+				$category = (string) ( $classified['category_slug'] ?? '' );
+				if ( ! in_array( $category, $allowed_categories, true ) ) {
+					$category = $fallback_category;
+				}
+				$c['category'] = $category;
+				$category_counts[ $category ] = (int) ( $category_counts[ $category ] ?? 0 ) + 1;
+				$c['title'] = Text::normalize_utf8( (string) ( $c['title'] ?? '' ) );
+				$c['primary_keyword'] = Text::normalize_utf8( (string) ( $c['primary_keyword'] ?? $c['title'] ?? '' ) );
+				$c['hook'] = Text::normalize_utf8( (string) ( $c['hook'] ?? '' ) );
 				$c['origin_signal_id'] = $signal_id;
 				$c['source_urls_json'] = $source_urls;
 				$c['score'] = self::score_candidate( $c, $sig, $source_weight );
@@ -93,7 +126,16 @@ final class TopicForge {
 
 		delete_transient( self::LOCK_TRANSIENT );
 		$processed = count( $signals );
-		Logger::log( 0, 'topic_forge', "Done processed=$processed inserted=$inserted skipped=$skipped", 'info' );
+		$cats_summary = '';
+		if ( ! empty( $category_counts ) ) {
+			arsort( $category_counts, SORT_NUMERIC );
+			$parts = [];
+			foreach ( $category_counts as $slug => $count ) {
+				$parts[] = $slug . '=' . (int) $count;
+			}
+			$cats_summary = ' categories=' . implode( ',', $parts );
+		}
+		Logger::log( 0, 'topic_forge', "Done processed=$processed inserted=$inserted skipped=$skipped$cats_summary", 'info' );
 		return [ 'processed' => $processed, 'inserted' => $inserted, 'skipped' => $skipped, 'errors' => $errors ];
 	}
 
@@ -133,9 +175,9 @@ final class TopicForge {
 						continue;
 					}
 					$candidates[] = [
-						'title'            => trim( (string) $item['title'] ),
-						'primary_keyword'  => isset( $item['primary_keyword'] ) ? trim( (string) $item['primary_keyword'] ) : $item['title'],
-						'hook'             => isset( $item['hook'] ) ? trim( (string) $item['hook'] ) : '',
+						'title'            => Text::normalize_utf8( trim( (string) $item['title'] ) ),
+						'primary_keyword'  => isset( $item['primary_keyword'] ) ? Text::normalize_utf8( trim( (string) $item['primary_keyword'] ) ) : Text::normalize_utf8( (string) $item['title'] ),
+						'hook'             => isset( $item['hook'] ) ? Text::normalize_utf8( trim( (string) $item['hook'] ) ) : '',
 						'intent'           => isset( $item['intent'] ) ? substr( trim( (string) $item['intent'] ), 0, 64 ) : 'informational',
 						'ymyl_risk'        => isset( $item['ymyl_risk'] ) ? substr( trim( (string) $item['ymyl_risk'] ), 0, 32 ) : 'low',
 						'deliverable_type' => isset( $item['deliverable_type'] ) ? substr( trim( (string) $item['deliverable_type'] ), 0, 64 ) : 'guide',
@@ -150,9 +192,9 @@ final class TopicForge {
 			$item = json_decode( $m[0], true );
 			if ( is_array( $item ) && ! empty( $item['title'] ) ) {
 				return [ [
-					'title'            => trim( (string) $item['title'] ),
-					'primary_keyword'  => isset( $item['primary_keyword'] ) ? trim( (string) $item['primary_keyword'] ) : $item['title'],
-					'hook'             => isset( $item['hook'] ) ? trim( (string) $item['hook'] ) : '',
+					'title'            => Text::normalize_utf8( trim( (string) $item['title'] ) ),
+					'primary_keyword'  => isset( $item['primary_keyword'] ) ? Text::normalize_utf8( trim( (string) $item['primary_keyword'] ) ) : Text::normalize_utf8( (string) $item['title'] ),
+					'hook'             => isset( $item['hook'] ) ? Text::normalize_utf8( trim( (string) $item['hook'] ) ) : '',
 					'intent'           => isset( $item['intent'] ) ? substr( trim( (string) $item['intent'] ), 0, 64 ) : 'informational',
 					'ymyl_risk'        => isset( $item['ymyl_risk'] ) ? substr( trim( (string) $item['ymyl_risk'] ), 0, 32 ) : 'low',
 					'deliverable_type' => isset( $item['deliverable_type'] ) ? substr( trim( (string) $item['deliverable_type'] ), 0, 64 ) : 'guide',
@@ -171,8 +213,8 @@ final class TopicForge {
 			$title = 'Subiect din surse de știri';
 		}
 		return [ [
-			'title'            => $title,
-			'primary_keyword'  => substr( $title, 0, 100 ),
+			'title'            => Text::normalize_utf8( $title ),
+			'primary_keyword'  => Text::normalize_utf8( substr( $title, 0, 100 ) ),
 			'hook'             => 'Informații actualizate și pași practici.',
 			'intent'           => 'informational',
 			'ymyl_risk'        => 'low',
@@ -205,3 +247,4 @@ final class TopicForge {
 		return min( 100.0, round( $score, 1 ) );
 	}
 }
+
